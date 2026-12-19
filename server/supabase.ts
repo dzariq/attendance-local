@@ -155,6 +155,11 @@ export type SchoolClass = {
   studentCount: number;
 };
 
+export type SchoolCampus = {
+  campusCode: string;
+  name: string;
+};
+
 export type PunchResult = {
   userId: string;
   matched: boolean;
@@ -526,6 +531,52 @@ export async function listActiveStudents(): Promise<SchoolStudent[]> {
   } finally {
     await client.end();
   }
+}
+
+export async function listCampuses(): Promise<SchoolCampus[]> {
+  type CampusRow = {
+    campus_code: string | null;
+    name: string | null;
+    is_active: boolean | null;
+    sort_order: number | null;
+  };
+  let rows: CampusRow[] = [];
+  if (config.supabaseUrl && restKey()) {
+    try {
+      const params = new URLSearchParams({
+        select: "campus_code,name,is_active,sort_order",
+        is_active: "eq.true",
+        order: "sort_order.asc,campus_code.asc",
+      });
+      rows = await restPages<CampusRow>("campuses", params);
+    } catch (err) {
+      if (!config.databaseUrl) throw err;
+    }
+  }
+  if (rows.length === 0 && config.databaseUrl) {
+    const client = new pg.Client({
+      connectionString: config.databaseUrl,
+      ssl: config.databaseUrl.includes("supabase") ? { rejectUnauthorized: false } : undefined,
+    });
+    await client.connect();
+    try {
+      const result = await client.query<CampusRow>(
+        `SELECT campus_code, name, is_active, sort_order
+         FROM public.campuses
+         WHERE is_active = true
+         ORDER BY sort_order, campus_code`,
+      );
+      rows = result.rows;
+    } finally {
+      await client.end();
+    }
+  }
+  return rows
+    .map((row) => ({
+      campusCode: row.campus_code ? String(row.campus_code) : "",
+      name: row.name ? String(row.name) : String(row.campus_code || ""),
+    }))
+    .filter((row) => row.campusCode);
 }
 
 export async function listClasses(): Promise<SchoolClass[]> {

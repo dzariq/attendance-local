@@ -9,7 +9,6 @@
       body { margin: 0; background: #f4f1ea; color: #1c1917; }
       main { max-width: 920px; margin: 0 auto; padding: 32px 20px 64px; }
       h1 { font-size: 1.6rem; margin: 0 0 8px; }
-      h2 { font-size: 1.05rem; margin: 0 0 4px; }
       .card { background: white; border-radius: 12px; padding: 16px 18px; margin: 16px 0; box-shadow: 0 1px 2px rgb(0 0 0 / 6%); }
       table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 0.95rem; }
       th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #e7e5e4; }
@@ -19,20 +18,40 @@
       nav a.current { background: #1c1917; color: white; }
       .ok { color: #166534; }
       .bad { color: #991b1b; }
+      #campus-toggle { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+      #campus-toggle button { background: white; color: #1c1917; }
+      #campus-toggle button.current { background: #1c1917; color: white; }
+      .filters { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+      select { font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid #d6d3d1; }
     </style>
   </head>
   <body>
     <main>
       <h1>Students</h1>
-      <p>Active students from Supabase, grouped by class. A student matches the VF105 when <code>student_code</code> equals the device user id or Id number.</p>
+      <p>Active students from Supabase for the selected campus. A student matches the VF105 when <code>student_code</code> equals the device user id or Id number.</p>
       <nav>
         <a href="/">Gateway</a>
         <a href="/classes">Classes</a>
         <a class="current" href="/students">Students</a>
       </nav>
-      <div id="summary" class="card">Loading…</div>
-      <div id="groups"></div>
+      <div id="campus-toggle">Campus</div>
+      <div class="card">
+        <div id="summary">Loading…</div>
+        <div class="filters">
+          <label for="class-filter">Class</label>
+          <select id="class-filter">
+            <option value="">All classes</option>
+          </select>
+        </div>
+        <table>
+          <thead>
+            <tr><th>Class</th><th>Student code</th><th>Name</th><th>Device match</th></tr>
+          </thead>
+          <tbody id="student-rows"></tbody>
+        </table>
+      </div>
     </main>
+    <script src="/campus.js"></script>
     <script>
       function escapeHtml(value) {
         return String(value ?? "")
@@ -42,39 +61,57 @@
           .replaceAll('"', "&quot;");
       }
 
+      let roster = [];
+
+      function renderTable() {
+        const selected = document.getElementById("class-filter").value;
+        const rows = selected ? roster.filter((row) => row.className === selected) : roster;
+        const matched = rows.filter((row) => row.onDevice).length;
+        document.getElementById("summary").textContent =
+          `${rows.length} students · ${matched} matched on the device`;
+        document.getElementById("student-rows").innerHTML = rows.length
+          ? rows.map((row) => `<tr>
+              <td>${escapeHtml(row.className)}</td>
+              <td>${escapeHtml(row.studentCode || "—")}</td>
+              <td>${escapeHtml(row.name || "—")}</td>
+              <td class="${row.onDevice ? "ok" : "bad"}">${row.onDevice ? "On device" : "Missing"}</td>
+            </tr>`).join("")
+          : `<tr><td colspan="4">No students for this filter.</td></tr>`;
+      }
+
       async function load() {
         const summary = document.getElementById("summary");
-        const groupsEl = document.getElementById("groups");
+        const filter = document.getElementById("class-filter");
+        const previous = filter.value;
         const res = await fetch("/api/students");
         const data = await res.json();
         if (!data.ok) {
-          summary.className = "card bad";
+          summary.className = "bad";
           summary.textContent = data.error || "Could not load students";
           return;
         }
-        const groups = data.groups || [];
-        const studentCount = groups.reduce((sum, group) => sum + group.students.length, 0);
-        const matched = groups.reduce(
-          (sum, group) => sum + group.students.filter((student) => student.onDevice).length,
-          0,
+        summary.className = "";
+        roster = (data.groups || []).flatMap((group) =>
+          (group.students || []).map((student) => ({
+            className: group.className,
+            studentCode: student.studentCode,
+            name: student.name,
+            onDevice: student.onDevice,
+          })),
         );
-        summary.textContent = `${studentCount} students in ${groups.length} classes · ${matched} matched on the device · ${data.deviceUsers} device users`;
-        groupsEl.innerHTML = groups.map((group) => {
-          const groupMatched = group.students.filter((student) => student.onDevice).length;
-          return `<section class="card">
-            <h2>${escapeHtml(group.campusCode)} / ${escapeHtml(group.className)}</h2>
-            <div>${groupMatched} of ${group.students.length} on device</div>
-            <table><thead><tr><th>Student code</th><th>Name</th><th>Device match</th></tr></thead><tbody>${
-              group.students.map((student) => `<tr>
-                <td>${escapeHtml(student.studentCode || "—")}</td>
-                <td>${escapeHtml(student.name || "—")}</td>
-                <td class="${student.onDevice ? "ok" : "bad"}">${student.onDevice ? "On device" : "Missing"}</td>
-              </tr>`).join("")
-            }</tbody></table>
-          </section>`;
-        }).join("");
+        const classes = [...new Set(roster.map((row) => row.className))];
+        filter.innerHTML = `<option value="">All classes</option>${classes
+          .map((className) => `<option value="${escapeHtml(className)}">${escapeHtml(className)}</option>`)
+          .join("")}`;
+        filter.value = classes.includes(previous) ? previous : "";
+        renderTable();
       }
 
+      document.getElementById("class-filter").addEventListener("change", renderTable);
+      mountCampusToggle(async () => {
+        document.getElementById("class-filter").value = "";
+        await load();
+      });
       load();
     </script>
   </body>

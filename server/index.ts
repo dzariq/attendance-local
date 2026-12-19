@@ -2,7 +2,12 @@ import express from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { config, detectLanIp, deviceMqttUrl } from "./config.js";
-import { getAssignment, loadAssignment, saveAssignment } from "./assignment.js";
+import {
+  getAssignment,
+  loadAssignment,
+  saveAssignment,
+  saveCampus,
+} from "./assignment.js";
 import {
   deviceMatchKeys,
   ensureDeviceUser,
@@ -17,6 +22,7 @@ import { startMqttBroker } from "./mqtt.js";
 import {
   deviceUserIdFor,
   listActiveStudents,
+  listCampuses,
   listClasses,
   pullClassStudents,
   recordAttendancePunch,
@@ -249,9 +255,37 @@ app.post("/users/pull", async (req, res) => {
   }
 });
 
+app.get("/api/campuses", async (_req, res) => {
+  try {
+    const campuses = await listCampuses();
+    res.json({ ok: true, selected: getAssignment().campusCode, campuses });
+  } catch (err) {
+    res.status(502).json({ ok: false, error: (err as Error).message });
+  }
+});
+
+app.post("/api/campus", async (req, res) => {
+  try {
+    const campusCode = String(req.body?.campusCode || "").trim();
+    const campuses = await listCampuses();
+    if (!campuses.some((campus) => campus.campusCode === campusCode)) {
+      res.status(400).json({ ok: false, error: "Campus not found in Supabase" });
+      return;
+    }
+    const assignment = saveCampus(campusCode);
+    note("campus", `selected campus ${campusCode}`);
+    res.json({ ok: true, assignment });
+  } catch (err) {
+    res.status(502).json({ ok: false, error: (err as Error).message });
+  }
+});
+
 app.get("/api/classes", async (_req, res) => {
   try {
-    const classes = await listClasses();
+    const campusCode = getAssignment().campusCode;
+    const classes = (await listClasses()).filter(
+      (row) => !campusCode || row.campusCode === campusCode,
+    );
     res.json({ ok: true, assignment: getAssignment(), classes });
   } catch (err) {
     res.status(502).json({ ok: false, error: (err as Error).message });
@@ -284,7 +318,10 @@ app.post("/api/classes/assign", async (req, res) => {
 
 app.get("/api/students", async (_req, res) => {
   try {
-    const students = await listActiveStudents();
+    const campusCode = getAssignment().campusCode;
+    const students = (await listActiveStudents()).filter(
+      (student) => !campusCode || student.campusCode === campusCode,
+    );
     const deviceUsers = await pullUsers();
     const deviceByKey = new Map<string, (typeof deviceUsers)[number]>();
     for (const user of deviceUsers) {

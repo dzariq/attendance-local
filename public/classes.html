@@ -20,6 +20,9 @@
       nav a.current { background: #1c1917; color: white; }
       .ok { color: #166534; }
       .bad { color: #991b1b; }
+      #campus-toggle { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+      #campus-toggle button { background: white; color: #1c1917; }
+      #campus-toggle button.current { background: #1c1917; color: white; }
     </style>
   </head>
   <body>
@@ -31,11 +34,13 @@
         <a class="current" href="/classes">Classes</a>
         <a href="/students">Students</a>
       </nav>
+      <div id="campus-toggle">Campus</div>
       <div class="card">
         <div id="assignment">Loading…</div>
         <div id="classes"></div>
       </div>
     </main>
+    <script src="/campus.js"></script>
     <script>
       const assignmentEl = document.getElementById("assignment");
       const classesEl = document.getElementById("classes");
@@ -96,6 +101,7 @@
         });
       }
 
+      mountCampusToggle(load);
       load();
     </script>
   </body>

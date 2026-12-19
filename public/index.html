@@ -27,6 +27,9 @@
       nav a.current { background: #1c1917; color: white; }
       .actions { display: flex; flex-wrap: wrap; gap: 8px; }
       .actions button { margin-right: 0; }
+      #campus-toggle { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+      #campus-toggle button { background: white; color: #1c1917; }
+      #campus-toggle button.current { background: #1c1917; color: white; }
     </style>
   </head>
   <body>
@@ -38,6 +41,7 @@
         <a href="/classes">Classes</a>
         <a href="/students">Students</a>
       </nav>
+      <div id="campus-toggle">Campus</div>
       <div class="card">
         <div id="status">Loading…</div>
         <p class="actions">
@@ -53,6 +57,7 @@
         <div id="events" class="empty">None yet.</div>
       </div>
     </main>
+    <script src="/campus.js"></script>
     <script>
       const statusEl = document.getElementById("status");
       const resultEl = document.getElementById("result");
@@ -149,6 +154,12 @@
       document.getElementById("mqtt").onclick = () => post("/device/mqtt", renderMqtt);
       document.getElementById("pull").onclick = () => post("/users/pull", (data) => renderRoster(data, false));
       document.getElementById("refresh-match").onclick = () => post("/users/pull", (data) => renderRoster(data, true));
+      mountCampusToggle(async () => {
+        resultEl.className = "summary empty";
+        resultEl.textContent = "Campus changed. Match the class roster again.";
+        await refresh();
+        await mountCampusToggle();
+      });
       refresh();
       setInterval(refresh, 3000);
     </script>
