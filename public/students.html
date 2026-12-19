@@ -38,6 +38,10 @@
       <div class="card">
         <div id="summary">Loading…</div>
         <div class="filters">
+          <label for="year-filter">Year</label>
+          <select id="year-filter">
+            <option value="">All years</option>
+          </select>
           <label for="class-filter">Class</label>
           <select id="class-filter">
             <option value="">All classes</option>
@@ -63,9 +67,42 @@
 
       let roster = [];
 
+      const yearOrder = ["Nursery", "Reception", "Y1", "Y2", "Y3", "Y4", "Y5", "Y6", "Y7", "Y8", "Y9", "Y10", "Y11"];
+
+      function sortYears(years) {
+        return years.sort((a, b) => {
+          const ai = yearOrder.indexOf(a);
+          const bi = yearOrder.indexOf(b);
+          if (ai === -1 && bi === -1) return a.localeCompare(b);
+          if (ai === -1) return 1;
+          if (bi === -1) return -1;
+          return ai - bi;
+        });
+      }
+
+      function fillClassOptions() {
+        const year = document.getElementById("year-filter").value;
+        const filter = document.getElementById("class-filter");
+        const previous = filter.value;
+        const classes = [...new Set(
+          roster
+            .filter((row) => !year || row.yearLevel === year)
+            .map((row) => row.className),
+        )];
+        filter.innerHTML = `<option value="">All classes</option>${classes
+          .map((className) => `<option value="${escapeHtml(className)}">${escapeHtml(className)}</option>`)
+          .join("")}`;
+        filter.value = classes.includes(previous) ? previous : "";
+      }
+
       function renderTable() {
+        const year = document.getElementById("year-filter").value;
         const selected = document.getElementById("class-filter").value;
-        const rows = selected ? roster.filter((row) => row.className === selected) : roster;
+        const rows = roster.filter((row) => {
+          if (year && row.yearLevel !== year) return false;
+          if (selected && row.className !== selected) return false;
+          return true;
+        });
         const matched = rows.filter((row) => row.onDevice).length;
         document.getElementById("summary").textContent =
           `${rows.length} students · ${matched} matched on the device`;
@@ -81,8 +118,8 @@
 
       async function load() {
         const summary = document.getElementById("summary");
-        const filter = document.getElementById("class-filter");
-        const previous = filter.value;
+        const yearFilter = document.getElementById("year-filter");
+        const previousYear = yearFilter.value;
         const res = await fetch("/api/students");
         const data = await res.json();
         if (!data.ok) {
@@ -94,21 +131,28 @@
         roster = (data.groups || []).flatMap((group) =>
           (group.students || []).map((student) => ({
             className: group.className,
+            yearLevel: student.yearLevel || "",
             studentCode: student.studentCode,
             name: student.name,
             onDevice: student.onDevice,
           })),
         );
-        const classes = [...new Set(roster.map((row) => row.className))];
-        filter.innerHTML = `<option value="">All classes</option>${classes
-          .map((className) => `<option value="${escapeHtml(className)}">${escapeHtml(className)}</option>`)
+        const years = sortYears([...new Set(roster.map((row) => row.yearLevel).filter(Boolean))]);
+        yearFilter.innerHTML = `<option value="">All years</option>${years
+          .map((year) => `<option value="${escapeHtml(year)}">${escapeHtml(year)}</option>`)
           .join("")}`;
-        filter.value = classes.includes(previous) ? previous : "";
+        yearFilter.value = years.includes(previousYear) ? previousYear : "";
+        fillClassOptions();
         renderTable();
       }
 
+      document.getElementById("year-filter").addEventListener("change", () => {
+        fillClassOptions();
+        renderTable();
+      });
       document.getElementById("class-filter").addEventListener("change", renderTable);
       mountCampusToggle(async () => {
+        document.getElementById("year-filter").value = "";
         document.getElementById("class-filter").value = "";
         await load();
       });

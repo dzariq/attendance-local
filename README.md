@@ -7,7 +7,7 @@ Mac LAN gateway for the VF105. Students and attendance live in Supabase. This se
 3. Pulls the class roster from Supabase (`students`, filtered by `campus_code` + `class`).
 4. Matches each student to a device user by `student_code` against the VF105 user id or Id number (`extra.idCard`). Fallback is `students.id`. Display name is never the match key.
 5. A campus toggle lists active Supabase campuses and applies GL or BO across Gateway, Classes, and Students. The selection is saved on this Mac.
-6. Classes page lists Supabase `class_years` for the selected campus and assigns the VF105 to one class. Students page shows that campus in one table, with a class dropdown filter and the device match.
+6. Classes page lists Supabase `class_years` for the selected campus and assigns the VF105 to one class. Students page shows that campus in one table, with a year filter, then a class dropdown limited to that year, and the device match.
 7. Writes each matched punch to Supabase `attendance` for that student and school date.
 
 Repo: https://github.com/dzariq/attendance-local

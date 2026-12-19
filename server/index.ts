@@ -335,6 +335,7 @@ app.get("/api/students", async (_req, res) => {
       students: Array<{
         studentCode: string | null;
         name: string;
+        yearLevel: string;
         onDevice: boolean;
         matchedOn: string | null;
       }>;
@@ -350,6 +351,7 @@ app.get("/api/students", async (_req, res) => {
       group.students.push({
         studentCode: student.studentCode,
         name: student.name,
+        yearLevel: student.yearLevel,
         onDevice: Boolean(deviceUser),
         matchedOn: deviceUser
           ? deviceUser.userId === key
