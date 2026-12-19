@@ -23,6 +23,8 @@
       #campus-toggle { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
       #campus-toggle button { background: white; color: #1c1917; }
       #campus-toggle button.current { background: #1c1917; color: white; }
+      .filters { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+      select { font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid #d6d3d1; }
     </style>
   </head>
   <body>
@@ -37,6 +39,12 @@
       <div id="campus-toggle">Campus</div>
       <div class="card">
         <div id="assignment">Loading…</div>
+        <div class="filters">
+          <label for="year-filter">Year</label>
+          <select id="year-filter">
+            <option value="">All years</option>
+          </select>
+        </div>
         <div id="classes"></div>
       </div>
     </main>
@@ -53,21 +61,27 @@
           .replaceAll('"', "&quot;");
       }
 
-      async function load() {
-        const res = await fetch("/api/classes");
-        const data = await res.json();
-        if (!data.ok) {
-          assignmentEl.className = "bad";
-          assignmentEl.textContent = data.error || "Could not load classes";
-          return;
-        }
-        const assigned = data.assignment || {};
-        assignmentEl.textContent = assigned.className
-          ? `VF105 assigned to ${assigned.campusCode} / ${assigned.className}`
-          : "VF105 is not assigned to a class yet.";
-        const rows = data.classes || [];
+      const yearOrder = ["Nursery", "Reception", "Y1", "Y2", "Y3", "Y4", "Y5", "Y6", "Y7", "Y8", "Y9", "Y10", "Y11"];
+      let classes = [];
+      let assigned = {};
+
+      function sortYears(years) {
+        return years.sort((a, b) => {
+          const ai = yearOrder.indexOf(a);
+          const bi = yearOrder.indexOf(b);
+          if (ai === -1 && bi === -1) return a.localeCompare(b);
+          if (ai === -1) return 1;
+          if (bi === -1) return -1;
+          return ai - bi;
+        });
+      }
+
+      function renderClasses() {
+        const year = document.getElementById("year-filter").value;
+        const rows = year ? classes.filter((row) => row.yearLevel === year) : classes;
         classesEl.innerHTML = `<table><thead><tr><th>Campus</th><th>Class</th><th>Year</th><th>Students</th><th>Device</th></tr></thead><tbody>${
-          rows.map((row) => {
+          rows.length
+            ? rows.map((row) => {
             const isAssigned = row.campusCode === assigned.campusCode && row.className === assigned.className;
             return `<tr>
               <td>${escapeHtml(row.campusCode)}</td>
@@ -76,7 +90,8 @@
               <td>${escapeHtml(row.studentCount)}</td>
               <td>${isAssigned ? '<span class="ok">Assigned</span>' : `<button data-campus="${escapeHtml(row.campusCode)}" data-class="${escapeHtml(row.className)}">Assign VF105</button>`}</td>
             </tr>`;
-          }).join("")
+            }).join("")
+            : `<tr><td colspan="5">No classes for this year.</td></tr>`
         }</tbody></table>`;
         classesEl.querySelectorAll("button[data-class]").forEach((button) => {
           button.addEventListener("click", async () => {
@@ -101,7 +116,35 @@
         });
       }
 
-      mountCampusToggle(load);
+      async function load() {
+        const res = await fetch("/api/classes");
+        const data = await res.json();
+        if (!data.ok) {
+          assignmentEl.className = "bad";
+          assignmentEl.textContent = data.error || "Could not load classes";
+          return;
+        }
+        assignmentEl.className = "";
+        assigned = data.assignment || {};
+        assignmentEl.textContent = assigned.className
+          ? `VF105 assigned to ${assigned.campusCode} / ${assigned.className}`
+          : "VF105 is not assigned to a class yet.";
+        classes = data.classes || [];
+        const yearFilter = document.getElementById("year-filter");
+        const previous = yearFilter.value;
+        const years = sortYears([...new Set(classes.map((row) => row.yearLevel).filter(Boolean))]);
+        yearFilter.innerHTML = `<option value="">All years</option>${years
+          .map((year) => `<option value="${escapeHtml(year)}">${escapeHtml(year)}</option>`)
+          .join("")}`;
+        yearFilter.value = years.includes(previous) ? previous : "";
+        renderClasses();
+      }
+
+      document.getElementById("year-filter").addEventListener("change", renderClasses);
+      mountCampusToggle(async () => {
+        document.getElementById("year-filter").value = "";
+        await load();
+      });
       load();
     </script>
   </body>
