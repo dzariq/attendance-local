@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>attendance-local</title>
+    <style>
+      :root { color-scheme: light; font-family: ui-sans-serif, system-ui, sans-serif; }
+      body { margin: 0; background: #f4f1ea; color: #1c1917; }
+      main { max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; }
+      h1 { font-size: 1.6rem; margin: 0 0 8px; }
+      p { line-height: 1.45; }
+      .card { background: white; border-radius: 12px; padding: 16px 18px; margin: 16px 0; box-shadow: 0 1px 2px rgb(0 0 0 / 6%); }
+      button { background: #1c1917; color: white; border: 0; border-radius: 8px; padding: 8px 12px; cursor: pointer; margin-right: 8px; }
+      button:disabled { opacity: 0.5; }
+      code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85rem; }
+      pre { white-space: pre-wrap; background: #fafaf9; padding: 10px; border-radius: 8px; }
+      .ok { color: #166534; }
+      .bad { color: #991b1b; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>attendance-local</h1>
+      <p>LAN gateway for the VF105. Class rosters come from Supabase; device users match on <code>student_code</code>.</p>
+      <div class="card">
+        <div id="status">Loading…</div>
+        <p>
+          <button id="ping">Ping device</button>
+          <button id="mqtt">Point MQTT</button>
+          <button id="pull">Match class roster</button>
+        </p>
+        <pre id="flash"></pre>
+      </div>
+      <div class="card">
+        <strong>Recent events</strong>
+        <pre id="events">None yet.</pre>
+      </div>
+    </main>
+    <script>
+      const statusEl = document.getElementById("status");
+      const flashEl = document.getElementById("flash");
+      const eventsEl = document.getElementById("events");
+      async function refresh() {
+        const res = await fetch("/status");
+        const data = await res.json();
+        statusEl.innerHTML = [
+          `<div>Cloud: <code>${data.cloudUrl}</code> · <span class="${data.cloudOk ? "ok" : "bad"}">${data.cloudOk ? "reachable" : data.cloudError || "not ready"}</span></div>`,
+          `<div>Device: <code>${data.deviceUrl}</code> · <span class="${data.deviceOk ? "ok" : "bad"}">${data.deviceOk ? "reachable" : data.deviceError || "unknown"}</span></div>`,
+          `<div>MQTT: <code>${data.mqttUrl}</code> · device currently <code>${data.deviceMqtt || "unset"}</code></div>`,
+          `<div>Roster filter: <code>${data.campusCode || "CAMPUS_CODE unset"}</code> / <code>${data.className || "CLASS unset"}</code> · Supabase ${data.supabaseConfigured ? "configured" : "missing"}</div>`,
+        ].join("");
+        eventsEl.textContent = (data.events || []).length
+          ? data.events.map((e) => `${e.at}  ${e.kind}  ${e.detail}`).join("\n")
+          : "None yet.";
+      }
+      async function post(path) {
+        flashEl.textContent = "Working…";
+        const res = await fetch(path, { method: "POST" });
+        const data = await res.json();
+        flashEl.textContent = JSON.stringify(data, null, 2);
+        await refresh();
+      }
+      document.getElementById("ping").onclick = () => post("/device/ping");
+      document.getElementById("mqtt").onclick = () => post("/device/mqtt");
+      document.getElementById("pull").onclick = () => post("/users/pull");
+      refresh();
+      setInterval(refresh, 3000);
+    </script>
+  </body>
+</html>
