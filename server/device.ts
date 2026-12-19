@@ -3,9 +3,32 @@ import { config } from "./config.js";
 export type DeviceUser = {
   userId: string;
   name: string;
+  idCard: string;
   face: boolean;
   passcode: boolean;
 };
+
+/** Device UI "Id number" is stored in extra.idCard. extra may arrive as an object or JSON text. */
+export function idCardFromExtra(extra: unknown): string {
+  let value = extra;
+  if (typeof value === "string") {
+    const text = value.trim();
+    if (!text) return "";
+    try {
+      value = JSON.parse(text) as unknown;
+    } catch {
+      return "";
+    }
+  }
+  if (!value || typeof value !== "object") return "";
+  const record = value as Record<string, unknown>;
+  const raw = record.idCard ?? record.idNumber ?? record.idNo;
+  return raw == null ? "" : String(raw).trim();
+}
+
+export function deviceMatchKeys(user: DeviceUser): string[] {
+  return [...new Set([user.userId, user.idCard].map((key) => key.trim()).filter(Boolean))];
+}
 
 export type DevicePunch = {
   id?: string;
@@ -174,6 +197,7 @@ export async function pullUsers(): Promise<DeviceUser[]> {
       byId.set(userId, {
         userId,
         name: nameRaw || userId,
+        idCard: idCardFromExtra(row.extra),
         face: false,
         passcode: false,
       });
@@ -199,7 +223,13 @@ export async function pullUsers(): Promise<DeviceUser[]> {
         if (!userId) continue;
         const user =
           byId.get(userId) ??
-          ({ userId, name: userId, face: false, passcode: false } satisfies DeviceUser);
+          ({
+            userId,
+            name: userId,
+            idCard: "",
+            face: false,
+            passcode: false,
+          } satisfies DeviceUser);
         const type = String(key.type ?? "");
         if (type === "300") user.face = true;
         if (type === "400") user.passcode = true;
@@ -215,6 +245,23 @@ export async function pullUsers(): Promise<DeviceUser[]> {
   }
 
   return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export async function getDeviceUser(userId: string): Promise<DeviceUser | null> {
+  const envelope = await authedPost("/getUser", { page: 0, size: 10, userId });
+  const content = (envelope.data as { content?: Record<string, unknown>[] } | null)?.content;
+  const row = Array.isArray(content)
+    ? content.find((item) => String(item.userId || "").trim() === userId)
+    : null;
+  if (!row) return null;
+  const nameRaw = row.name != null ? String(row.name).trim() : "";
+  return {
+    userId,
+    name: nameRaw || userId,
+    idCard: idCardFromExtra(row.extra),
+    face: false,
+    passcode: false,
+  };
 }
 
 export function punchesFromMqtt(payload: Record<string, unknown>): DevicePunch[] {

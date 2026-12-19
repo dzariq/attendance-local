@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Classes · attendance-local</title>
+    <style>
+      :root { color-scheme: light; font-family: ui-sans-serif, system-ui, sans-serif; }
+      body { margin: 0; background: #f4f1ea; color: #1c1917; }
+      main { max-width: 920px; margin: 0 auto; padding: 32px 20px 64px; }
+      h1 { font-size: 1.6rem; margin: 0 0 8px; }
+      .card { background: white; border-radius: 12px; padding: 16px 18px; margin: 16px 0; box-shadow: 0 1px 2px rgb(0 0 0 / 6%); }
+      button { background: #1c1917; color: white; border: 0; border-radius: 8px; padding: 8px 12px; cursor: pointer; }
+      button:disabled { opacity: 0.5; }
+      table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 0.95rem; }
+      th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #e7e5e4; }
+      th { font-size: 0.8rem; color: #57534e; }
+      nav { display: flex; gap: 8px; margin: 16px 0; }
+      nav a { color: #1c1917; background: white; border-radius: 8px; padding: 8px 12px; text-decoration: none; box-shadow: 0 1px 2px rgb(0 0 0 / 6%); }
+      nav a.current { background: #1c1917; color: white; }
+      .ok { color: #166534; }
+      .bad { color: #991b1b; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Classes</h1>
+      <p>Classes come from Supabase. Assign the VF105 to the class this gateway should match.</p>
+      <nav>
+        <a href="/">Gateway</a>
+        <a class="current" href="/classes">Classes</a>
+        <a href="/students">Students</a>
+      </nav>
+      <div class="card">
+        <div id="assignment">Loading…</div>
+        <div id="classes"></div>
+      </div>
+    </main>
+    <script>
+      const assignmentEl = document.getElementById("assignment");
+      const classesEl = document.getElementById("classes");
+
+      function escapeHtml(value) {
+        return String(value ?? "")
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;");
+      }
+
+      async function load() {
+        const res = await fetch("/api/classes");
+        const data = await res.json();
+        if (!data.ok) {
+          assignmentEl.className = "bad";
+          assignmentEl.textContent = data.error || "Could not load classes";
+          return;
+        }
+        const assigned = data.assignment || {};
+        assignmentEl.textContent = assigned.className
+          ? `VF105 assigned to ${assigned.campusCode} / ${assigned.className}`
+          : "VF105 is not assigned to a class yet.";
+        const rows = data.classes || [];
+        classesEl.innerHTML = `<table><thead><tr><th>Campus</th><th>Class</th><th>Year</th><th>Students</th><th>Device</th></tr></thead><tbody>${
+          rows.map((row) => {
+            const isAssigned = row.campusCode === assigned.campusCode && row.className === assigned.className;
+            return `<tr>
+              <td>${escapeHtml(row.campusCode)}</td>
+              <td>${escapeHtml(row.className)}</td>
+              <td>${escapeHtml(row.yearLevel || "—")}</td>
+              <td>${escapeHtml(row.studentCount)}</td>
+              <td>${isAssigned ? '<span class="ok">Assigned</span>' : `<button data-campus="${escapeHtml(row.campusCode)}" data-class="${escapeHtml(row.className)}">Assign VF105</button>`}</td>
+            </tr>`;
+          }).join("")
+        }</tbody></table>`;
+        classesEl.querySelectorAll("button[data-class]").forEach((button) => {
+          button.addEventListener("click", async () => {
+            button.disabled = true;
+            const res = await fetch("/api/classes/assign", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                campusCode: button.getAttribute("data-campus"),
+                className: button.getAttribute("data-class"),
+              }),
+            });
+            const result = await res.json();
+            if (!result.ok) {
+              assignmentEl.className = "bad";
+              assignmentEl.textContent = result.error || "Assign failed";
+              button.disabled = false;
+              return;
+            }
+            await load();
+          });
+        });
+      }
+
+      load();
+    </script>
+  </body>
+</html>

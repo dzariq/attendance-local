@@ -2,8 +2,11 @@ import express from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { config, detectLanIp, deviceMqttUrl } from "./config.js";
+import { getAssignment, loadAssignment, saveAssignment } from "./assignment.js";
 import {
+  deviceMatchKeys,
   ensureDeviceUser,
+  getDeviceUser,
   pingDevice,
   pointDeviceMqtt,
   pullUsers,
@@ -13,6 +16,8 @@ import {
 import { startMqttBroker } from "./mqtt.js";
 import {
   deviceUserIdFor,
+  listActiveStudents,
+  listClasses,
   pullClassStudents,
   recordAttendancePunch,
   supabaseConfigured,
@@ -89,7 +94,11 @@ async function handleMqtt(topic: string, payload: Buffer) {
   }
   for (const record of records) {
     try {
-      const result = await recordAttendancePunch(record);
+      const deviceUser = await getDeviceUser(record.userId).catch(() => null);
+      const result = await recordAttendancePunch({
+        ...record,
+        matchKeys: deviceUser ? deviceMatchKeys(deviceUser) : [record.userId],
+      });
       if (!result.matched) {
         note(
           "punch",
@@ -109,7 +118,17 @@ async function handleMqtt(topic: string, payload: Buffer) {
 
 const app = express();
 app.use(express.json({ limit: "1mb" }));
+app.use((_req, res, next) => {
+  res.setHeader("Cache-Control", "no-store");
+  next();
+});
 app.use(express.static(path.join(__dirname, "..", "public")));
+app.get("/classes", (_req, res) => {
+  res.sendFile(path.join(__dirname, "..", "public", "classes.html"));
+});
+app.get("/students", (_req, res) => {
+  res.sendFile(path.join(__dirname, "..", "public", "students.html"));
+});
 
 app.get("/status", async (_req, res) => {
   await refreshSupabase();
@@ -122,8 +141,8 @@ app.get("/status", async (_req, res) => {
     mqttUrl: deviceMqttUrl(),
     deviceMqtt,
     lanIp: detectLanIp(),
-    campusCode: config.campusCode,
-    className: config.className,
+    campusCode: getAssignment().campusCode,
+    className: getAssignment().className,
     supabaseConfigured: supabaseConfigured(),
     events,
   });
@@ -149,33 +168,44 @@ app.post("/device/mqtt", async (_req, res) => {
 
 app.post("/users/pull", async (req, res) => {
   try {
-    const campus = String(req.body?.campus || config.campusCode || "").trim();
-    const className = String(req.body?.class || config.className || "").trim();
+    const assignment = getAssignment();
+    const campus = String(req.body?.campus || assignment.campusCode || "").trim();
+    const className = String(req.body?.class || assignment.className || "").trim();
     const syncDevice = Boolean(req.body?.syncDevice);
     const roster = await pullClassStudents(campus, className);
     const deviceUsers = await pullUsers();
-    const deviceById = new Map(deviceUsers.map((user) => [user.userId, user]));
+    const deviceByKey = new Map<string, (typeof deviceUsers)[number]>();
+    for (const user of deviceUsers) {
+      for (const key of deviceMatchKeys(user)) {
+        if (!deviceByKey.has(key)) deviceByKey.set(key, user);
+      }
+    }
 
     const matched = [];
     const missingOnDevice = [];
     const missingCode = [];
+    const matchedUserIds = new Set<string>();
     for (const student of roster.students) {
       const key = deviceUserIdFor(student);
       if (!key) {
         missingCode.push({ id: student.id, name: student.name });
         continue;
       }
-      const deviceUser = deviceById.get(key);
+      const deviceUser =
+        deviceByKey.get(key) ||
+        (student.id ? deviceByKey.get(student.id) : undefined);
       if (deviceUser) {
+        matchedUserIds.add(deviceUser.userId);
         matched.push({
           studentCode: student.studentCode,
           studentId: student.id,
           deviceUserId: deviceUser.userId,
+          idCard: deviceUser.idCard || null,
+          matchedOn: deviceUser.userId === key ? "userId" : "idCard",
           name: student.name,
           face: deviceUser.face,
           passcode: deviceUser.passcode,
         });
-        deviceById.delete(key);
       } else {
         missingOnDevice.push({
           studentCode: student.studentCode,
@@ -198,16 +228,19 @@ app.post("/users/pull", async (req, res) => {
       source: roster.source,
       campus,
       class: className,
-      matchRule: "students.student_code == VF105 userId; fallback students.id; never name",
+      matchRule: "students.student_code == VF105 userId or extra.idCard; fallback students.id; never name",
       supabase: roster.students.length,
       device: deviceUsers.length,
       matched,
       missingOnDevice,
       missingCode,
-      unmatchedDeviceUsers: [...deviceById.values()].map((user) => ({
-        userId: user.userId,
-        name: user.name,
-      })),
+      unmatchedDeviceUsers: deviceUsers
+        .filter((user) => !matchedUserIds.has(user.userId))
+        .map((user) => ({
+          userId: user.userId,
+          idCard: user.idCard || null,
+          name: user.name,
+        })),
       syncedMissingToDevice: syncDevice,
     });
   } catch (err) {
@@ -215,6 +248,92 @@ app.post("/users/pull", async (req, res) => {
     res.status(502).json({ ok: false, error: (err as Error).message });
   }
 });
+
+app.get("/api/classes", async (_req, res) => {
+  try {
+    const classes = await listClasses();
+    res.json({ ok: true, assignment: getAssignment(), classes });
+  } catch (err) {
+    res.status(502).json({ ok: false, error: (err as Error).message });
+  }
+});
+
+app.post("/api/classes/assign", async (req, res) => {
+  try {
+    const campusCode = String(req.body?.campusCode || "").trim();
+    const className = String(req.body?.className || "").trim();
+    if (!campusCode || !className) {
+      res.status(400).json({ ok: false, error: "campusCode and className are required" });
+      return;
+    }
+    const classes = await listClasses();
+    const found = classes.find(
+      (row) => row.campusCode === campusCode && row.className === className,
+    );
+    if (!found) {
+      res.status(404).json({ ok: false, error: "Class not found in Supabase" });
+      return;
+    }
+    const assignment = saveAssignment({ campusCode, className });
+    note("class", `assigned VF105 to ${campusCode}/${className}`);
+    res.json({ ok: true, assignment });
+  } catch (err) {
+    res.status(502).json({ ok: false, error: (err as Error).message });
+  }
+});
+
+app.get("/api/students", async (_req, res) => {
+  try {
+    const students = await listActiveStudents();
+    const deviceUsers = await pullUsers();
+    const deviceByKey = new Map<string, (typeof deviceUsers)[number]>();
+    for (const user of deviceUsers) {
+      for (const key of deviceMatchKeys(user)) {
+        if (!deviceByKey.has(key)) deviceByKey.set(key, user);
+      }
+    }
+    const groups = new Map<string, {
+      campusCode: string;
+      className: string;
+      students: Array<{
+        studentCode: string | null;
+        name: string;
+        onDevice: boolean;
+        matchedOn: string | null;
+      }>;
+    }>();
+    for (const student of students) {
+      const campusCode = student.campusCode || "";
+      const className = student.className;
+      const groupKey = `${campusCode}/${className}`;
+      const group = groups.get(groupKey) || { campusCode, className, students: [] };
+      const key = deviceUserIdFor(student);
+      const deviceUser =
+        (key ? deviceByKey.get(key) : undefined) || deviceByKey.get(student.id);
+      group.students.push({
+        studentCode: student.studentCode,
+        name: student.name,
+        onDevice: Boolean(deviceUser),
+        matchedOn: deviceUser
+          ? deviceUser.userId === key
+            ? "userId"
+            : "idCard"
+          : null,
+      });
+      groups.set(groupKey, group);
+    }
+    res.json({
+      ok: true,
+      assignment: getAssignment(),
+      deviceUsers: deviceUsers.length,
+      groups: [...groups.values()],
+    });
+  } catch (err) {
+    res.status(502).json({ ok: false, error: (err as Error).message });
+  }
+});
+
+loadAssignment();
 
 await startMqttBroker((topic, payload) => {
   void handleMqtt(topic, payload);

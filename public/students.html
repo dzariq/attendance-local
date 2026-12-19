@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Students · attendance-local</title>
+    <style>
+      :root { color-scheme: light; font-family: ui-sans-serif, system-ui, sans-serif; }
+      body { margin: 0; background: #f4f1ea; color: #1c1917; }
+      main { max-width: 920px; margin: 0 auto; padding: 32px 20px 64px; }
+      h1 { font-size: 1.6rem; margin: 0 0 8px; }
+      h2 { font-size: 1.05rem; margin: 0 0 4px; }
+      .card { background: white; border-radius: 12px; padding: 16px 18px; margin: 16px 0; box-shadow: 0 1px 2px rgb(0 0 0 / 6%); }
+      table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 0.95rem; }
+      th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #e7e5e4; }
+      th { font-size: 0.8rem; color: #57534e; }
+      nav { display: flex; gap: 8px; margin: 16px 0; }
+      nav a { color: #1c1917; background: white; border-radius: 8px; padding: 8px 12px; text-decoration: none; box-shadow: 0 1px 2px rgb(0 0 0 / 6%); }
+      nav a.current { background: #1c1917; color: white; }
+      .ok { color: #166534; }
+      .bad { color: #991b1b; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Students</h1>
+      <p>Active students from Supabase, grouped by class. A student matches the VF105 when <code>student_code</code> equals the device user id or Id number.</p>
+      <nav>
+        <a href="/">Gateway</a>
+        <a href="/classes">Classes</a>
+        <a class="current" href="/students">Students</a>
+      </nav>
+      <div id="summary" class="card">Loading…</div>
+      <div id="groups"></div>
+    </main>
+    <script>
+      function escapeHtml(value) {
+        return String(value ?? "")
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;");
+      }
+
+      async function load() {
+        const summary = document.getElementById("summary");
+        const groupsEl = document.getElementById("groups");
+        const res = await fetch("/api/students");
+        const data = await res.json();
+        if (!data.ok) {
+          summary.className = "card bad";
+          summary.textContent = data.error || "Could not load students";
+          return;
+        }
+        const groups = data.groups || [];
+        const studentCount = groups.reduce((sum, group) => sum + group.students.length, 0);
+        const matched = groups.reduce(
+          (sum, group) => sum + group.students.filter((student) => student.onDevice).length,
+          0,
+        );
+        summary.textContent = `${studentCount} students in ${groups.length} classes · ${matched} matched on the device · ${data.deviceUsers} device users`;
+        groupsEl.innerHTML = groups.map((group) => {
+          const groupMatched = group.students.filter((student) => student.onDevice).length;
+          return `<section class="card">
+            <h2>${escapeHtml(group.campusCode)} / ${escapeHtml(group.className)}</h2>
+            <div>${groupMatched} of ${group.students.length} on device</div>
+            <table><thead><tr><th>Student code</th><th>Name</th><th>Device match</th></tr></thead><tbody>${
+              group.students.map((student) => `<tr>
+                <td>${escapeHtml(student.studentCode || "—")}</td>
+                <td>${escapeHtml(student.name || "—")}</td>
+                <td class="${student.onDevice ? "ok" : "bad"}">${student.onDevice ? "On device" : "Missing"}</td>
+              </tr>`).join("")
+            }</tbody></table>
+          </section>`;
+        }).join("");
+      }
+
+      load();
+    </script>
+  </body>
+</html>

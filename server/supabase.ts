@@ -144,6 +144,15 @@ export type PunchWrite = {
   userId: string;
   recognizedAt: string;
   modality: string;
+  matchKeys?: string[];
+};
+
+export type SchoolClass = {
+  id: number;
+  className: string;
+  campusCode: string;
+  yearLevel: string;
+  studentCount: number;
 };
 
 export type PunchResult = {
@@ -466,9 +475,128 @@ async function writeAttendanceDb(
   }
 }
 
+async function restPages<T>(path: string, params: URLSearchParams): Promise<T[]> {
+  const rows: T[] = [];
+  const pageSize = 1000;
+  for (let from = 0; from < 20_000; from += pageSize) {
+    const res = await fetch(`${config.supabaseUrl}/rest/v1/${path}?${params}`, {
+      headers: restHeaders({ Range: `${from}-${from + pageSize - 1}` }),
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`Supabase ${path} query failed (${res.status}): ${text.slice(0, 180)}`);
+    }
+    const page = (await res.json()) as T[];
+    rows.push(...page);
+    if (page.length < pageSize) break;
+  }
+  return rows;
+}
+
+export async function listActiveStudents(): Promise<SchoolStudent[]> {
+  if (config.supabaseUrl && restKey()) {
+    try {
+      const params = new URLSearchParams({
+        select: "id,student_code,name,campus_code,class,year_level,archived",
+        archived: "eq.false",
+        order: "campus_code.asc,class.asc,student_code.asc.nullslast,name.asc",
+      });
+      const rows = await restPages<StudentRow>("students", params);
+      if (rows.length > 0 || !config.databaseUrl) return rows.map(mapRow);
+    } catch (err) {
+      if (!config.databaseUrl) throw err;
+    }
+  }
+  if (!config.databaseUrl) {
+    throw new Error("Set SUPABASE_URL plus SUPABASE_SERVICE_ROLE_KEY");
+  }
+  const client = new pg.Client({
+    connectionString: config.databaseUrl,
+    ssl: config.databaseUrl.includes("supabase") ? { rejectUnauthorized: false } : undefined,
+  });
+  await client.connect();
+  try {
+    const result = await client.query<StudentRow>(
+      `SELECT id, student_code, name, campus_code, class, year_level, archived
+       FROM public.students
+       WHERE archived = false
+       ORDER BY campus_code, class, student_code NULLS LAST, name`,
+    );
+    return result.rows.map(mapRow);
+  } finally {
+    await client.end();
+  }
+}
+
+export async function listClasses(): Promise<SchoolClass[]> {
+  const students = await listActiveStudents();
+  const counts = new Map<string, number>();
+  for (const student of students) {
+    const key = `${student.campusCode || ""}/${student.className}`;
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+
+  type ClassRow = {
+    id: number;
+    class_name: string;
+    campus_code: string | null;
+    year_level: string | null;
+    active: boolean;
+  };
+
+  let rows: ClassRow[] = [];
+  if (config.supabaseUrl && restKey()) {
+    try {
+      const params = new URLSearchParams({
+        select: "id,class_name,campus_code,year_level,active",
+        active: "eq.true",
+        order: "campus_code.asc,class_name.asc",
+      });
+      rows = await restPages<ClassRow>("class_years", params);
+    } catch (err) {
+      if (!config.databaseUrl) throw err;
+    }
+  }
+  if (rows.length === 0 && config.databaseUrl) {
+    const client = new pg.Client({
+      connectionString: config.databaseUrl,
+      ssl: config.databaseUrl.includes("supabase") ? { rejectUnauthorized: false } : undefined,
+    });
+    await client.connect();
+    try {
+      const result = await client.query<ClassRow>(
+        `SELECT id, class_name, campus_code, year_level, active
+         FROM public.class_years
+         WHERE active = true
+         ORDER BY campus_code, class_name`,
+      );
+      rows = result.rows;
+    } finally {
+      await client.end();
+    }
+  }
+
+  return rows.map((row) => {
+    const campusCode = row.campus_code ? String(row.campus_code) : "";
+    const className = String(row.class_name);
+    return {
+      id: Number(row.id),
+      className,
+      campusCode,
+      yearLevel: row.year_level ? String(row.year_level) : "",
+      studentCount: counts.get(`${campusCode}/${className}`) || 0,
+    };
+  });
+}
+
 export async function recordAttendancePunch(punch: PunchWrite): Promise<PunchResult> {
   const date = schoolDate(punch.recognizedAt);
-  const student = await findStudentForDeviceUser(punch.userId);
+  const keys = [...new Set([punch.userId, ...(punch.matchKeys || [])].map((key) => key.trim()).filter(Boolean))];
+  let student: MatchedStudent | null = null;
+  for (const key of keys) {
+    student = await findStudentForDeviceUser(key);
+    if (student) break;
+  }
   if (!student) {
     return {
       userId: punch.userId,

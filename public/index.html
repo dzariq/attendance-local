@@ -22,15 +22,25 @@
       th { font-size: 0.8rem; letter-spacing: 0.02em; color: #57534e; }
       .empty { color: #57534e; }
       .events { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 0.9rem; }
+      nav { display: flex; gap: 8px; margin: 16px 0; }
+      nav a { color: #1c1917; background: white; border-radius: 8px; padding: 8px 12px; text-decoration: none; box-shadow: 0 1px 2px rgb(0 0 0 / 6%); }
+      nav a.current { background: #1c1917; color: white; }
+      .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+      .actions button { margin-right: 0; }
     </style>
   </head>
   <body>
     <main>
       <h1>attendance-local</h1>
-      <p>LAN gateway for the VF105. Class rosters and attendance are stored in Supabase. Device users match on <code>student_code</code>.</p>
+      <p>LAN gateway for the VF105. Class rosters and attendance are stored in Supabase. Device users match on <code>student_code</code> using the device user id or Id number.</p>
+      <nav>
+        <a class="current" href="/">Gateway</a>
+        <a href="/classes">Classes</a>
+        <a href="/students">Students</a>
+      </nav>
       <div class="card">
         <div id="status">Loading…</div>
-        <p>
+        <p class="actions">
           <button id="ping">Ping device</button>
           <button id="mqtt">Point MQTT</button>
           <button id="pull">Match class roster</button>
