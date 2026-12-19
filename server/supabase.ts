@@ -238,23 +238,7 @@ async function findStudentRest(userId: string, campus: string): Promise<MatchedS
     throw new Error(`Supabase student lookup failed (${codeRes.status})`);
   }
   const codeRows = (await codeRes.json()) as MatchRow[];
-  if (codeRows[0]) return mapMatch(codeRows[0]);
-
-  const byId = new URLSearchParams({
-    select,
-    id: `eq.${userId}`,
-    campus_code: `eq.${campus}`,
-    archived: "eq.false",
-    limit: "1",
-  });
-  const idRes = await fetch(`${config.supabaseUrl}/rest/v1/students?${byId}`, {
-    headers: restHeaders(),
-  });
-  if (!idRes.ok) {
-    throw new Error(`Supabase student lookup failed (${idRes.status})`);
-  }
-  const idRows = (await idRes.json()) as MatchRow[];
-  return idRows[0] ? mapMatch(idRows[0]) : null;
+  return codeRows[0] ? mapMatch(codeRows[0]) : null;
 }
 
 async function findStudentDb(userId: string, campus: string): Promise<MatchedStudent | null> {
@@ -267,8 +251,7 @@ async function findStudentDb(userId: string, campus: string): Promise<MatchedStu
     const result = await client.query<MatchRow>(
       `SELECT id, student_code, name, campus_code, campus_id, class, class_year_id, year_level, archived
        FROM public.students
-       WHERE archived = false AND campus_code = $2 AND (student_code = $1 OR id::text = $1)
-       ORDER BY CASE WHEN student_code = $1 THEN 0 ELSE 1 END
+       WHERE archived = false AND campus_code = $2 AND student_code = $1
        LIMIT 1`,
       [userId, campus],
     );
@@ -296,6 +279,15 @@ async function findStudentForDeviceUser(
 
 function punchRemark(punch: PunchWrite): string {
   return `VF105 ${punch.modality} ${punch.recognizedAt}`;
+}
+
+function keepsExistingStatus(status: string): boolean {
+  return status === "present" || status === "late" || status === "excused";
+}
+
+function attendanceWriteError(action: "insert" | "update", status: number, text: string): Error {
+  const detail = text.replace(/\s+/g, " ").slice(0, 280);
+  return new Error(`Supabase attendance ${action} failed (${status}): ${detail}`);
 }
 
 async function writeAttendanceRest(
@@ -346,7 +338,7 @@ async function writeAttendanceRest(
     });
     if (!insertRes.ok) {
       const text = await insertRes.text();
-      throw new Error(`Supabase attendance insert failed (${insertRes.status}): ${text.slice(0, 180)}`);
+      throw attendanceWriteError("insert", insertRes.status, text);
     }
     return {
       userId: punch.userId,
@@ -359,12 +351,7 @@ async function writeAttendanceRest(
   }
 
   const row = existing[0];
-  const remarks = row.remarks?.includes(remark)
-    ? row.remarks
-    : [row.remarks, remark].filter(Boolean).join(" · ");
-  const nextStatus = row.status === "absent" ? "present" : row.status;
-  const changed = nextStatus !== row.status || remarks !== (row.remarks || "");
-  if (!changed) {
+  if (keepsExistingStatus(row.status) || row.status !== "absent") {
     return {
       userId: punch.userId,
       matched: true,
@@ -374,6 +361,10 @@ async function writeAttendanceRest(
       status: row.status,
     };
   }
+  const remarks = row.remarks?.includes(remark)
+    ? row.remarks
+    : [row.remarks, remark].filter(Boolean).join(" · ");
+  const nextStatus = "present";
   const patchRes = await fetch(
     `${config.supabaseUrl}/rest/v1/attendance?id=eq.${row.id}`,
     {
@@ -393,7 +384,7 @@ async function writeAttendanceRest(
   );
   if (!patchRes.ok) {
     const text = await patchRes.text();
-    throw new Error(`Supabase attendance update failed (${patchRes.status}): ${text.slice(0, 180)}`);
+    throw attendanceWriteError("update", patchRes.status, text);
   }
   return {
     userId: punch.userId,
@@ -451,11 +442,7 @@ async function writeAttendanceDb(
       };
     }
     const row = existing.rows[0];
-    const remarks = row.remarks?.includes(remark)
-      ? row.remarks
-      : [row.remarks, remark].filter(Boolean).join(" · ");
-    const nextStatus = row.status === "absent" ? "present" : row.status;
-    if (nextStatus === row.status && remarks === (row.remarks || "")) {
+    if (keepsExistingStatus(row.status) || row.status !== "absent") {
       return {
         userId: punch.userId,
         matched: true,
@@ -465,11 +452,14 @@ async function writeAttendanceDb(
         status: row.status,
       };
     }
+    const remarks = row.remarks?.includes(remark)
+      ? row.remarks
+      : [row.remarks, remark].filter(Boolean).join(" · ");
     await client.query(
       `UPDATE public.attendance
-       SET status = $2, remarks = $3, marked_by_name = 'VF105 gateway', marked_at = $4, updated_at = now()
-       WHERE id = $1`,
-      [row.id, nextStatus, remarks, punch.recognizedAt],
+       SET status = 'present', remarks = $2, marked_by_name = 'VF105 gateway', marked_at = $3, updated_at = now()
+       WHERE id = $1 AND status = 'absent'`,
+      [row.id, remarks, punch.recognizedAt],
     );
     return {
       userId: punch.userId,
@@ -477,7 +467,7 @@ async function writeAttendanceDb(
       studentCode: student.studentCode,
       date,
       action: "updated",
-      status: nextStatus,
+      status: "present",
     };
   } finally {
     await client.end();
@@ -669,7 +659,10 @@ export async function recordAttendancePunch(
     try {
       return await writeAttendanceRest(student, punch, date);
     } catch (err) {
-      if (!config.databaseUrl) throw err;
+      const message = (err as Error).message;
+      if (/WEEKEND_BLOCKED|HOLIDAY_BLOCKED|FUTURE_DATE_BLOCKED/.test(message) || !config.databaseUrl) {
+        throw err;
+      }
     }
   }
   if (config.databaseUrl) return writeAttendanceDb(student, punch, date);

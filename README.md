@@ -5,7 +5,7 @@ Mac LAN gateway for the VF105. Students and attendance live in Supabase. This se
 1. Talks HTTP to the VF105 on `:8080` (ping, pull users, point MQTT).
 2. Runs an MQTT broker and listens for `access_device/v2/event/access`.
 3. Pulls the campus roster from Supabase (`students`, filtered by `campus_code`).
-4. Matches each student to a device user on the selected campus by `student_code` against the VF105 user id or Id number (`extra.idCard`). Fallback is `students.id`. Display name is never the match key. `student_code` is unique per campus, so the VF105 is not assigned to a class.
+4. Matches each student to a device user on the selected campus by `student_code` against the VF105 user id or Id number (`extra.idCard`). Display name is never the match key. `student_code` is unique per campus, so the VF105 is not assigned to a class.
 5. A campus toggle lists active Supabase campuses and applies GL or BO across Gateway, Classes, and Students. The selection is saved on this Mac.
 6. Classes page lists Supabase `class_years` for the selected campus, with a year filter. Students page shows that campus in one table, with a year filter, then a class dropdown limited to that year, and the device match. Those filters are for viewing only.
 7. Writes each matched punch to Supabase `attendance` for that student and school date.
@@ -45,7 +45,7 @@ npm start
 
 1. Confirm http://127.0.0.1:8790 shows Supabase reachable, the device reachable, and MQTT on `1884`.
 2. Punch on the VF105 for a device user whose `userId` or Id number equals a student's `student_code` on the selected campus.
-3. The local page lists the Supabase write. The row is in `attendance` for that student and date, status `present` when no row existed or the existing row was `absent`.
+3. The local page lists the Supabase write. The row is in `attendance` for that student and date, status `present` when no row existed or the existing row was `absent`. An existing `present`, `late`, or `excused` row is left unchanged. Weekend and holiday inserts are refused by the Supabase calendar trigger.
 
 ## Pull users
 
