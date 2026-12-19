@@ -1,15 +1,14 @@
 # attendance-local
 
-Mac LAN gateway for GateMark. Cloud GateMark on Render cannot reach the VF105. This service:
+Mac LAN gateway for the VF105. Students and attendance live in Supabase. This service:
 
 1. Talks HTTP to the VF105 on `:8080` (ping, pull users, point MQTT).
 2. Runs an MQTT broker and listens for `access_device/v2/event/access`.
 3. Pulls the class roster from Supabase (`students`, filtered by `campus_code` + `class`).
 4. Matches each student to a device user by `student_code` (fallback `students.id`). Display name is never the match key.
-5. Pushes punches and the matched roster to cloud GateMark over HTTPS.
+5. Writes each matched punch to Supabase `attendance` for that student and school date.
 
-Repo: https://github.com/dzariq/attendance-local  
-Cloud: https://github.com/dzariq/attendance-system · https://attendance-system-36f2.onrender.com
+Repo: https://github.com/dzariq/attendance-local
 
 ## Env
 
@@ -17,22 +16,18 @@ Copy `.env.example` to `.env` and fill secrets. Do not commit `.env`.
 
 | Variable | Purpose |
 |----------|---------|
-| `CLOUD_URL` | Cloud GateMark origin, e.g. `https://attendance-system-36f2.onrender.com` |
 | `DEVICE_IP` | VF105 LAN address, e.g. `192.168.0.250` |
-| `MQTT_PORT` | Broker port on this Mac (default `1883`) |
+| `MQTT_PORT` | Broker port on this Mac (default `1884`) |
 | `DEVICE_PORT` | Device HTTP port (default `8080`) |
-| `DEVICE_ID` | Cloud device id (seeded `dev_vf105_gate`) |
+| `DEVICE_ID` | Local device label (default `dev_vf105_gate`) |
 | `DEVICE_PASSWORD` | VF105 web/API password |
-| `GATEWAY_SECRET` | Shared with Render `GATEWAY_SECRET` |
 | `HTTP_PORT` | Local status page (default `8790`) |
 | `CAMPUS_CODE` | Supabase campus filter (`BO` or `GL`) |
 | `CLASS` | Supabase class filter, e.g. `GL-Y3C` |
 | `SUPABASE_URL` | `https://slrbsuubxsyatwoawoxb.supabase.co` |
-| `SUPABASE_SERVICE_ROLE_KEY` | Preferred key for reading `students` |
+| `SUPABASE_SERVICE_ROLE_KEY` | Preferred key for reading `students` and writing `attendance` |
 | `SUPABASE_ANON_KEY` | Fallback; current RLS returns zero student rows |
 | `DATABASE_URL` | Optional direct Postgres fallback |
-
-Render must also have `GATEWAY_SECRET` set to the same value, then redeploy if the process does not reload env.
 
 ## Run
 
@@ -43,21 +38,17 @@ npm start
 ```
 
 - Local UI: http://127.0.0.1:8790
-- Device MQTT URL: `mqtt://<this Mac LAN IP>:1883` (the service points the VF105 at that URL on startup)
-
-If another process already holds `1883`, set `MQTT_PORT` to a free port and restart. The VF105 must use that same port.
+- Device MQTT URL: `mqtt://<this Mac LAN IP>:1884` (the service points the VF105 at that URL on startup)
 
 ## Test one punch
 
-1. Confirm http://127.0.0.1:8790 shows the device reachable and MQTT listening.
-2. Punch on the VF105 (face or passcode) for a user that already exists on cloud Students.
-3. Open cloud Attendance: https://attendance-system-36f2.onrender.com/attendance
-
-The local page lists the last MQTT events and the cloud ingest result.
+1. Confirm http://127.0.0.1:8790 shows Supabase reachable, the device reachable, and MQTT on `1884`.
+2. Punch on the VF105 for a device user whose `userId` equals a student's `student_code`.
+3. The local page lists the Supabase write. The row is in `attendance` for that student and date, status `present` when no row existed or the existing row was `absent`.
 
 ## Pull users
 
-Cloud **Pull users** cannot reach the LAN. From this Mac:
+From this Mac:
 
 ```bash
 curl -s -X POST http://127.0.0.1:8790/users/pull \

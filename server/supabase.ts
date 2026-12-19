@@ -129,3 +129,363 @@ export function deviceUserIdFor(student: SchoolStudent): string | null {
   const id = student.id.trim();
   return id || null;
 }
+
+export type MatchedStudent = SchoolStudent & {
+  campusId: string | null;
+  classYearId: number | null;
+};
+
+type MatchRow = StudentRow & {
+  campus_id: string | null;
+  class_year_id: number | null;
+};
+
+export type PunchWrite = {
+  userId: string;
+  recognizedAt: string;
+  modality: string;
+};
+
+export type PunchResult = {
+  userId: string;
+  matched: boolean;
+  studentCode: string | null;
+  date: string;
+  action: "inserted" | "updated" | "unchanged" | "unmatched";
+  status: string | null;
+};
+
+function restHeaders(extra?: Record<string, string>): Record<string, string> {
+  const key = restKey();
+  return {
+    apikey: key,
+    Authorization: `Bearer ${key}`,
+    ...extra,
+  };
+}
+
+function mapMatch(row: MatchRow): MatchedStudent {
+  return {
+    ...mapRow(row),
+    campusId: row.campus_id ? String(row.campus_id) : null,
+    classYearId: row.class_year_id == null ? null : Number(row.class_year_id),
+  };
+}
+
+export function schoolDate(iso: string): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kuala_Lumpur",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(iso));
+}
+
+export async function supabaseHealth(): Promise<void> {
+  if (config.supabaseUrl && restKey()) {
+    const res = await fetch(
+      `${config.supabaseUrl}/rest/v1/students?select=id&limit=1`,
+      { headers: restHeaders() },
+    );
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`Supabase health failed (${res.status}): ${text.slice(0, 180)}`);
+    }
+    return;
+  }
+  if (config.databaseUrl) {
+    const client = new pg.Client({
+      connectionString: config.databaseUrl,
+      ssl: config.databaseUrl.includes("supabase") ? { rejectUnauthorized: false } : undefined,
+    });
+    await client.connect();
+    try {
+      await client.query("SELECT 1");
+    } finally {
+      await client.end();
+    }
+    return;
+  }
+  throw new Error("Set SUPABASE_URL plus SUPABASE_SERVICE_ROLE_KEY");
+}
+
+async function findStudentRest(userId: string): Promise<MatchedStudent | null> {
+  const select =
+    "id,student_code,name,campus_code,campus_id,class,class_year_id,year_level,archived";
+  const byCode = new URLSearchParams({
+    select,
+    student_code: `eq.${userId}`,
+    archived: "eq.false",
+    limit: "1",
+  });
+  const codeRes = await fetch(`${config.supabaseUrl}/rest/v1/students?${byCode}`, {
+    headers: restHeaders(),
+  });
+  if (!codeRes.ok) {
+    throw new Error(`Supabase student lookup failed (${codeRes.status})`);
+  }
+  const codeRows = (await codeRes.json()) as MatchRow[];
+  if (codeRows[0]) return mapMatch(codeRows[0]);
+
+  const byId = new URLSearchParams({
+    select,
+    id: `eq.${userId}`,
+    archived: "eq.false",
+    limit: "1",
+  });
+  const idRes = await fetch(`${config.supabaseUrl}/rest/v1/students?${byId}`, {
+    headers: restHeaders(),
+  });
+  if (!idRes.ok) {
+    throw new Error(`Supabase student lookup failed (${idRes.status})`);
+  }
+  const idRows = (await idRes.json()) as MatchRow[];
+  return idRows[0] ? mapMatch(idRows[0]) : null;
+}
+
+async function findStudentDb(userId: string): Promise<MatchedStudent | null> {
+  const client = new pg.Client({
+    connectionString: config.databaseUrl,
+    ssl: config.databaseUrl.includes("supabase") ? { rejectUnauthorized: false } : undefined,
+  });
+  await client.connect();
+  try {
+    const result = await client.query<MatchRow>(
+      `SELECT id, student_code, name, campus_code, campus_id, class, class_year_id, year_level, archived
+       FROM public.students
+       WHERE archived = false AND (student_code = $1 OR id::text = $1)
+       ORDER BY CASE WHEN student_code = $1 THEN 0 ELSE 1 END
+       LIMIT 1`,
+      [userId],
+    );
+    return result.rows[0] ? mapMatch(result.rows[0]) : null;
+  } finally {
+    await client.end();
+  }
+}
+
+async function findStudentForDeviceUser(userId: string): Promise<MatchedStudent | null> {
+  if (config.supabaseUrl && restKey()) {
+    try {
+      return await findStudentRest(userId);
+    } catch (err) {
+      if (!config.databaseUrl) throw err;
+    }
+  }
+  if (config.databaseUrl) return findStudentDb(userId);
+  throw new Error("Set SUPABASE_URL plus SUPABASE_SERVICE_ROLE_KEY");
+}
+
+function punchRemark(punch: PunchWrite): string {
+  return `VF105 ${punch.modality} ${punch.recognizedAt}`;
+}
+
+async function writeAttendanceRest(
+  student: MatchedStudent,
+  punch: PunchWrite,
+  date: string,
+): Promise<PunchResult> {
+  const existingParams = new URLSearchParams({
+    select: "id,status,remarks",
+    student_id: `eq.${student.id}`,
+    date: `eq.${date}`,
+    limit: "1",
+  });
+  const existingRes = await fetch(
+    `${config.supabaseUrl}/rest/v1/attendance?${existingParams}`,
+    { headers: restHeaders() },
+  );
+  if (!existingRes.ok) {
+    throw new Error(`Supabase attendance read failed (${existingRes.status})`);
+  }
+  const existing = (await existingRes.json()) as {
+    id: string;
+    status: string;
+    remarks: string | null;
+  }[];
+  const remark = punchRemark(punch);
+  if (!existing[0]) {
+    const insertRes = await fetch(`${config.supabaseUrl}/rest/v1/attendance`, {
+      method: "POST",
+      headers: restHeaders({
+        "Content-Type": "application/json",
+        Prefer: "return=representation",
+      }),
+      body: JSON.stringify({
+        student_id: student.id,
+        student_name: student.name,
+        class: student.className,
+        date,
+        status: "present",
+        remarks: remark,
+        campus_code: student.campusCode,
+        campus_id: student.campusId,
+        class_year_id: student.classYearId,
+        academic_year: Number(date.slice(0, 4)),
+        marked_by_name: "VF105 gateway",
+        marked_at: punch.recognizedAt,
+      }),
+    });
+    if (!insertRes.ok) {
+      const text = await insertRes.text();
+      throw new Error(`Supabase attendance insert failed (${insertRes.status}): ${text.slice(0, 180)}`);
+    }
+    return {
+      userId: punch.userId,
+      matched: true,
+      studentCode: student.studentCode,
+      date,
+      action: "inserted",
+      status: "present",
+    };
+  }
+
+  const row = existing[0];
+  const remarks = row.remarks?.includes(remark)
+    ? row.remarks
+    : [row.remarks, remark].filter(Boolean).join(" · ");
+  const nextStatus = row.status === "absent" ? "present" : row.status;
+  const changed = nextStatus !== row.status || remarks !== (row.remarks || "");
+  if (!changed) {
+    return {
+      userId: punch.userId,
+      matched: true,
+      studentCode: student.studentCode,
+      date,
+      action: "unchanged",
+      status: row.status,
+    };
+  }
+  const patchRes = await fetch(
+    `${config.supabaseUrl}/rest/v1/attendance?id=eq.${row.id}`,
+    {
+      method: "PATCH",
+      headers: restHeaders({
+        "Content-Type": "application/json",
+        Prefer: "return=representation",
+      }),
+      body: JSON.stringify({
+        status: nextStatus,
+        remarks,
+        marked_by_name: "VF105 gateway",
+        marked_at: punch.recognizedAt,
+        updated_at: new Date().toISOString(),
+      }),
+    },
+  );
+  if (!patchRes.ok) {
+    const text = await patchRes.text();
+    throw new Error(`Supabase attendance update failed (${patchRes.status}): ${text.slice(0, 180)}`);
+  }
+  return {
+    userId: punch.userId,
+    matched: true,
+    studentCode: student.studentCode,
+    date,
+    action: "updated",
+    status: nextStatus,
+  };
+}
+
+async function writeAttendanceDb(
+  student: MatchedStudent,
+  punch: PunchWrite,
+  date: string,
+): Promise<PunchResult> {
+  const client = new pg.Client({
+    connectionString: config.databaseUrl,
+    ssl: config.databaseUrl.includes("supabase") ? { rejectUnauthorized: false } : undefined,
+  });
+  await client.connect();
+  try {
+    const existing = await client.query<{ id: string; status: string; remarks: string | null }>(
+      `SELECT id, status, remarks FROM public.attendance
+       WHERE student_id = $1 AND date = $2
+       LIMIT 1`,
+      [student.id, date],
+    );
+    const remark = punchRemark(punch);
+    if (!existing.rows[0]) {
+      await client.query(
+        `INSERT INTO public.attendance
+          (student_id, student_name, class, date, status, remarks, campus_code, campus_id, class_year_id, academic_year, marked_by_name, marked_at)
+         VALUES ($1,$2,$3,$4,'present',$5,$6,$7,$8,$9,'VF105 gateway',$10)`,
+        [
+          student.id,
+          student.name,
+          student.className,
+          date,
+          remark,
+          student.campusCode,
+          student.campusId,
+          student.classYearId,
+          Number(date.slice(0, 4)),
+          punch.recognizedAt,
+        ],
+      );
+      return {
+        userId: punch.userId,
+        matched: true,
+        studentCode: student.studentCode,
+        date,
+        action: "inserted",
+        status: "present",
+      };
+    }
+    const row = existing.rows[0];
+    const remarks = row.remarks?.includes(remark)
+      ? row.remarks
+      : [row.remarks, remark].filter(Boolean).join(" · ");
+    const nextStatus = row.status === "absent" ? "present" : row.status;
+    if (nextStatus === row.status && remarks === (row.remarks || "")) {
+      return {
+        userId: punch.userId,
+        matched: true,
+        studentCode: student.studentCode,
+        date,
+        action: "unchanged",
+        status: row.status,
+      };
+    }
+    await client.query(
+      `UPDATE public.attendance
+       SET status = $2, remarks = $3, marked_by_name = 'VF105 gateway', marked_at = $4, updated_at = now()
+       WHERE id = $1`,
+      [row.id, nextStatus, remarks, punch.recognizedAt],
+    );
+    return {
+      userId: punch.userId,
+      matched: true,
+      studentCode: student.studentCode,
+      date,
+      action: "updated",
+      status: nextStatus,
+    };
+  } finally {
+    await client.end();
+  }
+}
+
+export async function recordAttendancePunch(punch: PunchWrite): Promise<PunchResult> {
+  const date = schoolDate(punch.recognizedAt);
+  const student = await findStudentForDeviceUser(punch.userId);
+  if (!student) {
+    return {
+      userId: punch.userId,
+      matched: false,
+      studentCode: null,
+      date,
+      action: "unmatched",
+      status: null,
+    };
+  }
+  if (config.supabaseUrl && restKey()) {
+    try {
+      return await writeAttendanceRest(student, punch, date);
+    } catch (err) {
+      if (!config.databaseUrl) throw err;
+    }
+  }
+  if (config.databaseUrl) return writeAttendanceDb(student, punch, date);
+  throw new Error("Set SUPABASE_URL plus SUPABASE_SERVICE_ROLE_KEY");
+}

@@ -1,7 +1,6 @@
 import express from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { cloudHealth, pushPunches, pushUsers } from "./cloud.js";
 import { config, detectLanIp, deviceMqttUrl } from "./config.js";
 import {
   ensureDeviceUser,
@@ -15,7 +14,9 @@ import { startMqttBroker } from "./mqtt.js";
 import {
   deviceUserIdFor,
   pullClassStudents,
+  recordAttendancePunch,
   supabaseConfigured,
+  supabaseHealth,
 } from "./supabase.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -33,8 +34,8 @@ function note(kind: string, detail: string) {
 let deviceOk = false;
 let deviceError = "";
 let deviceMqtt = "";
-let cloudOk = false;
-let cloudError = "";
+let supabaseOk = false;
+let supabaseError = "";
 
 async function refreshDevice() {
   try {
@@ -50,14 +51,14 @@ async function refreshDevice() {
   }
 }
 
-async function refreshCloud() {
+async function refreshSupabase() {
   try {
-    await cloudHealth();
-    cloudOk = true;
-    cloudError = "";
+    await supabaseHealth();
+    supabaseOk = true;
+    supabaseError = "";
   } catch (err) {
-    cloudOk = false;
-    cloudError = (err as Error).message;
+    supabaseOk = false;
+    supabaseError = (err as Error).message;
   }
 }
 
@@ -86,16 +87,23 @@ async function handleMqtt(topic: string, payload: Buffer) {
     note("mqtt", `access event with no successful user on ${topic}`);
     return;
   }
-  try {
-    const result = (await pushPunches(records)) as {
-      ingested?: number;
-    };
-    note(
-      "punch",
-      `pushed ${records.length} record(s) to cloud · ingested ${result.ingested ?? "?"}`,
-    );
-  } catch (err) {
-    note("punch", `cloud ingest failed: ${(err as Error).message}`);
+  for (const record of records) {
+    try {
+      const result = await recordAttendancePunch(record);
+      if (!result.matched) {
+        note(
+          "punch",
+          `no Supabase student for device user ${record.userId}; attendance not written`,
+        );
+        continue;
+      }
+      note(
+        "punch",
+        `${result.studentCode || record.userId} ${result.date} ${result.action} (${result.status})`,
+      );
+    } catch (err) {
+      note("punch", `Supabase attendance write failed: ${(err as Error).message}`);
+    }
   }
 }
 
@@ -104,11 +112,10 @@ app.use(express.json({ limit: "1mb" }));
 app.use(express.static(path.join(__dirname, "..", "public")));
 
 app.get("/status", async (_req, res) => {
-  await refreshCloud();
+  await refreshSupabase();
   res.json({
-    cloudUrl: config.cloudUrl,
-    cloudOk,
-    cloudError,
+    supabaseOk,
+    supabaseError,
     deviceUrl: `http://${config.deviceIp}:${config.devicePort}`,
     deviceOk,
     deviceError,
@@ -182,21 +189,6 @@ app.post("/users/pull", async (req, res) => {
       }
     }
 
-    const cloudUsers = roster.students
-      .map((student) => {
-        const userId = deviceUserIdFor(student);
-        if (!userId) return null;
-        const deviceUser = deviceUsers.find((user) => user.userId === userId);
-        return {
-          userId,
-          name: student.name,
-          face: Boolean(deviceUser?.face),
-          passcode: Boolean(deviceUser?.passcode),
-        };
-      })
-      .filter((row): row is NonNullable<typeof row> => Boolean(row));
-
-    const cloud = await pushUsers(cloudUsers);
     note(
       "users",
       `${campus}/${className}: ${roster.students.length} supabase, ${matched.length} matched, ${missingOnDevice.length} missing on device`,
@@ -217,7 +209,6 @@ app.post("/users/pull", async (req, res) => {
         name: user.name,
       })),
       syncedMissingToDevice: syncDevice,
-      cloud,
     });
   } catch (err) {
     note("users", `pull failed: ${(err as Error).message}`);
@@ -236,8 +227,8 @@ try {
   note("device", (err as Error).message);
 }
 
-await refreshCloud();
-if (!cloudOk) note("cloud", cloudError);
+await refreshSupabase();
+if (!supabaseOk) note("supabase", supabaseError);
 
 setInterval(() => {
   void refreshDevice()
@@ -248,5 +239,5 @@ setInterval(() => {
 app.listen(config.httpPort, "0.0.0.0", () => {
   console.log(`attendance-local http://127.0.0.1:${config.httpPort}`);
   console.log(`MQTT for VF105: ${deviceMqttUrl()}`);
-  console.log(`Cloud: ${config.cloudUrl}`);
+  console.log("Students and attendance: Supabase");
 });

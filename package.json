@@ -2,7 +2,7 @@
   "name": "attendance-local",
   "version": "0.1.0",
   "private": true,
-  "description": "Mac LAN gateway for VF105 punches and user pull into cloud GateMark",
+  "description": "Mac LAN gateway for VF105 punches and class rosters in Supabase",
   "type": "module",
   "scripts": {
     "dev": "tsx watch server/index.ts",

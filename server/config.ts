@@ -12,13 +12,11 @@ function required(name: string): string {
 }
 
 export const config = {
-  cloudUrl: required("CLOUD_URL").replace(/\/$/, ""),
-  gatewaySecret: required("GATEWAY_SECRET"),
   deviceIp: required("DEVICE_IP"),
   devicePort: Number(process.env.DEVICE_PORT) || 8080,
   deviceId: process.env.DEVICE_ID?.trim() || "dev_vf105_gate",
   devicePassword: process.env.DEVICE_PASSWORD?.trim() || "",
-  mqttPort: Number(process.env.MQTT_PORT) || 1883,
+  mqttPort: Number(process.env.MQTT_PORT) || 1884,
   httpPort: Number(process.env.HTTP_PORT) || 8790,
   campusCode: process.env.CAMPUS_CODE?.trim() || "",
   className: process.env.CLASS?.trim() || "",

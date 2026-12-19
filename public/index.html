@@ -22,7 +22,7 @@
   <body>
     <main>
       <h1>attendance-local</h1>
-      <p>LAN gateway for the VF105. Class rosters come from Supabase; device users match on <code>student_code</code>.</p>
+      <p>LAN gateway for the VF105. Class rosters and attendance are stored in Supabase. Device users match on <code>student_code</code>.</p>
       <div class="card">
         <div id="status">Loading…</div>
         <p>
@@ -45,7 +45,7 @@
         const res = await fetch("/status");
         const data = await res.json();
         statusEl.innerHTML = [
-          `<div>Cloud: <code>${data.cloudUrl}</code> · <span class="${data.cloudOk ? "ok" : "bad"}">${data.cloudOk ? "reachable" : data.cloudError || "not ready"}</span></div>`,
+          `<div>Supabase: <span class="${data.supabaseOk ? "ok" : "bad"}">${data.supabaseOk ? "reachable" : data.supabaseError || "not ready"}</span></div>`,
           `<div>Device: <code>${data.deviceUrl}</code> · <span class="${data.deviceOk ? "ok" : "bad"}">${data.deviceOk ? "reachable" : data.deviceError || "unknown"}</span></div>`,
           `<div>MQTT: <code>${data.mqttUrl}</code> · device currently <code>${data.deviceMqtt || "unset"}</code></div>`,
           `<div>Roster filter: <code>${data.campusCode || "CAMPUS_CODE unset"}</code> / <code>${data.className || "CLASS unset"}</code> · Supabase ${data.supabaseConfigured ? "configured" : "missing"}</div>`,
