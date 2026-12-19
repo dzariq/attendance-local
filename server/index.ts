@@ -5,7 +5,6 @@ import { config, detectLanIp, deviceMqttUrl } from "./config.js";
 import {
   getAssignment,
   loadAssignment,
-  saveAssignment,
   saveCampus,
 } from "./assignment.js";
 import {
@@ -24,7 +23,7 @@ import {
   listActiveStudents,
   listCampuses,
   listClasses,
-  pullClassStudents,
+  pullCampusStudents,
   recordAttendancePunch,
   supabaseConfigured,
   supabaseHealth,
@@ -101,14 +100,18 @@ async function handleMqtt(topic: string, payload: Buffer) {
   for (const record of records) {
     try {
       const deviceUser = await getDeviceUser(record.userId).catch(() => null);
-      const result = await recordAttendancePunch({
-        ...record,
-        matchKeys: deviceUser ? deviceMatchKeys(deviceUser) : [record.userId],
-      });
+      const campus = getAssignment().campusCode;
+      const result = await recordAttendancePunch(
+        {
+          ...record,
+          matchKeys: deviceUser ? deviceMatchKeys(deviceUser) : [record.userId],
+        },
+        campus,
+      );
       if (!result.matched) {
         note(
           "punch",
-          `no Supabase student for device user ${record.userId}; attendance not written`,
+          `no Supabase student on campus ${campus || "unset"} for device user ${record.userId}; attendance not written`,
         );
         continue;
       }
@@ -148,7 +151,6 @@ app.get("/status", async (_req, res) => {
     deviceMqtt,
     lanIp: detectLanIp(),
     campusCode: getAssignment().campusCode,
-    className: getAssignment().className,
     supabaseConfigured: supabaseConfigured(),
     events,
   });
@@ -176,9 +178,8 @@ app.post("/users/pull", async (req, res) => {
   try {
     const assignment = getAssignment();
     const campus = String(req.body?.campus || assignment.campusCode || "").trim();
-    const className = String(req.body?.class || assignment.className || "").trim();
     const syncDevice = Boolean(req.body?.syncDevice);
-    const roster = await pullClassStudents(campus, className);
+    const roster = await pullCampusStudents(campus);
     const deviceUsers = await pullUsers();
     const deviceByKey = new Map<string, (typeof deviceUsers)[number]>();
     for (const user of deviceUsers) {
@@ -227,14 +228,13 @@ app.post("/users/pull", async (req, res) => {
 
     note(
       "users",
-      `refreshed ${campus}/${className}: ${roster.students.length} supabase, ${deviceUsers.length} device users, ${matched.length} matched, ${missingOnDevice.length} missing on device`,
+      `refreshed ${campus}: ${roster.students.length} supabase, ${deviceUsers.length} device users, ${matched.length} matched, ${missingOnDevice.length} missing on device`,
     );
     res.json({
       ok: true,
       source: roster.source,
       campus,
-      class: className,
-      matchRule: "students.student_code == VF105 userId or extra.idCard; fallback students.id; never name",
+      matchRule: "campus + students.student_code == VF105 userId or extra.idCard; fallback students.id; never name",
       supabase: roster.students.length,
       device: deviceUsers.length,
       matched,
@@ -287,30 +287,6 @@ app.get("/api/classes", async (_req, res) => {
       (row) => !campusCode || row.campusCode === campusCode,
     );
     res.json({ ok: true, assignment: getAssignment(), classes });
-  } catch (err) {
-    res.status(502).json({ ok: false, error: (err as Error).message });
-  }
-});
-
-app.post("/api/classes/assign", async (req, res) => {
-  try {
-    const campusCode = String(req.body?.campusCode || "").trim();
-    const className = String(req.body?.className || "").trim();
-    if (!campusCode || !className) {
-      res.status(400).json({ ok: false, error: "campusCode and className are required" });
-      return;
-    }
-    const classes = await listClasses();
-    const found = classes.find(
-      (row) => row.campusCode === campusCode && row.className === className,
-    );
-    if (!found) {
-      res.status(404).json({ ok: false, error: "Class not found in Supabase" });
-      return;
-    }
-    const assignment = saveAssignment({ campusCode, className });
-    note("class", `assigned VF105 to ${campusCode}/${className}`);
-    res.json({ ok: true, assignment });
   } catch (err) {
     res.status(502).json({ ok: false, error: (err as Error).message });
   }

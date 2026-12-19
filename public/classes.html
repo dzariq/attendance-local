@@ -10,18 +10,15 @@
       main { max-width: 920px; margin: 0 auto; padding: 32px 20px 64px; }
       h1 { font-size: 1.6rem; margin: 0 0 8px; }
       .card { background: white; border-radius: 12px; padding: 16px 18px; margin: 16px 0; box-shadow: 0 1px 2px rgb(0 0 0 / 6%); }
-      button { background: #1c1917; color: white; border: 0; border-radius: 8px; padding: 8px 12px; cursor: pointer; }
-      button:disabled { opacity: 0.5; }
       table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 0.95rem; }
       th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #e7e5e4; }
       th { font-size: 0.8rem; color: #57534e; }
       nav { display: flex; gap: 8px; margin: 16px 0; }
       nav a { color: #1c1917; background: white; border-radius: 8px; padding: 8px 12px; text-decoration: none; box-shadow: 0 1px 2px rgb(0 0 0 / 6%); }
       nav a.current { background: #1c1917; color: white; }
-      .ok { color: #166534; }
       .bad { color: #991b1b; }
       #campus-toggle { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
-      #campus-toggle button { background: white; color: #1c1917; }
+      #campus-toggle button { background: white; color: #1c1917; border: 0; border-radius: 8px; padding: 8px 12px; cursor: pointer; }
       #campus-toggle button.current { background: #1c1917; color: white; }
       .filters { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
       select { font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid #d6d3d1; }
@@ -30,7 +27,7 @@
   <body>
     <main>
       <h1>Classes</h1>
-      <p>Classes come from Supabase. Assign the VF105 to the class this gateway should match.</p>
+      <p>Classes come from Supabase for the selected campus. The VF105 matches students on that campus by <code>student_code</code>, not by class.</p>
       <nav>
         <a href="/">Gateway</a>
         <a class="current" href="/classes">Classes</a>
@@ -38,7 +35,7 @@
       </nav>
       <div id="campus-toggle">Campus</div>
       <div class="card">
-        <div id="assignment">Loading…</div>
+        <div id="summary">Loading…</div>
         <div class="filters">
           <label for="year-filter">Year</label>
           <select id="year-filter">
@@ -50,7 +47,7 @@
     </main>
     <script src="/campus.js"></script>
     <script>
-      const assignmentEl = document.getElementById("assignment");
+      const summaryEl = document.getElementById("summary");
       const classesEl = document.getElementById("classes");
 
       function escapeHtml(value) {
@@ -63,7 +60,6 @@
 
       const yearOrder = ["Nursery", "Reception", "Y1", "Y2", "Y3", "Y4", "Y5", "Y6", "Y7", "Y8", "Y9", "Y10", "Y11"];
       let classes = [];
-      let assigned = {};
 
       function sortYears(years) {
         return years.sort((a, b) => {
@@ -79,56 +75,28 @@
       function renderClasses() {
         const year = document.getElementById("year-filter").value;
         const rows = year ? classes.filter((row) => row.yearLevel === year) : classes;
-        classesEl.innerHTML = `<table><thead><tr><th>Campus</th><th>Class</th><th>Year</th><th>Students</th><th>Device</th></tr></thead><tbody>${
+        summaryEl.textContent = `${rows.length} classes`;
+        classesEl.innerHTML = `<table><thead><tr><th>Campus</th><th>Class</th><th>Year</th><th>Students</th></tr></thead><tbody>${
           rows.length
-            ? rows.map((row) => {
-            const isAssigned = row.campusCode === assigned.campusCode && row.className === assigned.className;
-            return `<tr>
+            ? rows.map((row) => `<tr>
               <td>${escapeHtml(row.campusCode)}</td>
               <td>${escapeHtml(row.className)}</td>
               <td>${escapeHtml(row.yearLevel || "—")}</td>
               <td>${escapeHtml(row.studentCount)}</td>
-              <td>${isAssigned ? '<span class="ok">Assigned</span>' : `<button data-campus="${escapeHtml(row.campusCode)}" data-class="${escapeHtml(row.className)}">Assign VF105</button>`}</td>
-            </tr>`;
-            }).join("")
-            : `<tr><td colspan="5">No classes for this year.</td></tr>`
+            </tr>`).join("")
+            : `<tr><td colspan="4">No classes for this year.</td></tr>`
         }</tbody></table>`;
-        classesEl.querySelectorAll("button[data-class]").forEach((button) => {
-          button.addEventListener("click", async () => {
-            button.disabled = true;
-            const res = await fetch("/api/classes/assign", {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({
-                campusCode: button.getAttribute("data-campus"),
-                className: button.getAttribute("data-class"),
-              }),
-            });
-            const result = await res.json();
-            if (!result.ok) {
-              assignmentEl.className = "bad";
-              assignmentEl.textContent = result.error || "Assign failed";
-              button.disabled = false;
-              return;
-            }
-            await load();
-          });
-        });
       }
 
       async function load() {
         const res = await fetch("/api/classes");
         const data = await res.json();
         if (!data.ok) {
-          assignmentEl.className = "bad";
-          assignmentEl.textContent = data.error || "Could not load classes";
+          summaryEl.className = "bad";
+          summaryEl.textContent = data.error || "Could not load classes";
           return;
         }
-        assignmentEl.className = "";
-        assigned = data.assignment || {};
-        assignmentEl.textContent = assigned.className
-          ? `VF105 assigned to ${assigned.campusCode} / ${assigned.className}`
-          : "VF105 is not assigned to a class yet.";
+        summaryEl.className = "";
         classes = data.classes || [];
         const yearFilter = document.getElementById("year-filter");
         const previous = yearFilter.value;

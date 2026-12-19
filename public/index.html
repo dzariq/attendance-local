@@ -35,7 +35,7 @@
   <body>
     <main>
       <h1>attendance-local</h1>
-      <p>LAN gateway for the VF105. Class rosters and attendance are stored in Supabase. Device users match on <code>student_code</code> using the device user id or Id number.</p>
+      <p>LAN gateway for the VF105. Campus rosters and attendance are stored in Supabase. Device users match on the selected campus and <code>student_code</code> using the device user id or Id number.</p>
       <nav>
         <a class="current" href="/">Gateway</a>
         <a href="/classes">Classes</a>
@@ -47,7 +47,7 @@
         <p class="actions">
           <button id="ping">Ping device</button>
           <button id="mqtt">Point MQTT</button>
-          <button id="pull">Match class roster</button>
+          <button id="pull">Match campus roster</button>
           <button id="refresh-match">Refresh and rematch</button>
         </p>
         <div id="result" class="summary empty">No action yet.</div>
@@ -90,7 +90,7 @@
           `<div>Supabase: <span class="${data.supabaseOk ? "ok" : "bad"}">${data.supabaseOk ? "reachable" : escapeHtml(data.supabaseError || "not ready")}</span></div>`,
           `<div>Device: <code>${escapeHtml(data.deviceUrl)}</code> · <span class="${data.deviceOk ? "ok" : "bad"}">${data.deviceOk ? "reachable" : escapeHtml(data.deviceError || "unknown")}</span></div>`,
           `<div>MQTT: <code>${escapeHtml(data.mqttUrl)}</code> · device currently <code>${escapeHtml(data.deviceMqtt || "unset")}</code></div>`,
-          `<div>Roster filter: <code>${escapeHtml(data.campusCode || "CAMPUS_CODE unset")}</code> / <code>${escapeHtml(data.className || "CLASS unset")}</code> · Supabase ${data.supabaseConfigured ? "configured" : "missing"}</div>`,
+          `<div>Campus: <code>${escapeHtml(data.campusCode || "CAMPUS_CODE unset")}</code> · Supabase ${data.supabaseConfigured ? "configured" : "missing"}</div>`,
         ].join("");
         renderEvents(data.events || []);
       }
@@ -131,12 +131,12 @@
         const matchedCount = (data.matched || []).length;
         resultEl.className = "summary";
         resultEl.innerHTML = [
-          refreshed ? `<div>Refreshed Supabase class roster and device users, then rematched.</div>` : "",
-          `<div>Class <code>${escapeHtml(data.campus)}</code> / <code>${escapeHtml(data.class)}</code> · matched <strong>${matchedCount}</strong> of ${escapeHtml(data.supabase)} · device users ${escapeHtml(data.device)}</div>`,
+          refreshed ? `<div>Refreshed Supabase campus roster and device users, then rematched.</div>` : "",
+          `<div>Campus <code>${escapeHtml(data.campus)}</code> · matched <strong>${matchedCount}</strong> of ${escapeHtml(data.supabase)} · device users ${escapeHtml(data.device)}</div>`,
           `<table><thead><tr><th>Student code</th><th>Name</th><th>Device</th></tr></thead><tbody>${
             rows.length
               ? rows.map((row) => `<tr><td>${escapeHtml(row.studentCode || "—")}</td><td>${escapeHtml(row.name || "—")}</td><td class="${row.onDevice ? "ok" : "bad"}">${row.onDevice ? "On device" : "Missing"}</td></tr>`).join("")
-              : `<tr><td colspan="3" class="empty">No students in this class.</td></tr>`
+              : `<tr><td colspan="3" class="empty">No students on this campus.</td></tr>`
           }</tbody></table>`,
         ].join("");
       }
@@ -156,7 +156,7 @@
       document.getElementById("refresh-match").onclick = () => post("/users/pull", (data) => renderRoster(data, true));
       mountCampusToggle(async () => {
         resultEl.className = "summary empty";
-        resultEl.textContent = "Campus changed. Match the class roster again.";
+        resultEl.textContent = "Campus changed. Match the campus roster again.";
         await refresh();
         await mountCampusToggle();
       });

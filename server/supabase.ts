@@ -43,7 +43,7 @@ function mapRow(row: StudentRow): SchoolStudent {
   };
 }
 
-async function pullViaRest(campus: string, className: string): Promise<SchoolStudent[]> {
+async function pullViaRest(campus: string): Promise<SchoolStudent[]> {
   const key = restKey();
   if (!config.supabaseUrl || !key) {
     throw new Error("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY or SUPABASE_ANON_KEY are required");
@@ -54,7 +54,6 @@ async function pullViaRest(campus: string, className: string): Promise<SchoolStu
     const params = new URLSearchParams({
       select: "id,student_code,name,campus_code,class,year_level,archived",
       campus_code: `eq.${campus}`,
-      class: `eq.${className}`,
       archived: "eq.false",
       order: "student_code.asc.nullslast,name.asc",
     });
@@ -76,7 +75,7 @@ async function pullViaRest(campus: string, className: string): Promise<SchoolStu
   return students;
 }
 
-async function pullViaDatabase(campus: string, className: string): Promise<SchoolStudent[]> {
+async function pullViaDatabase(campus: string): Promise<SchoolStudent[]> {
   const client = new pg.Client({
     connectionString: config.databaseUrl,
     ssl: config.databaseUrl.includes("supabase") ? { rejectUnauthorized: false } : undefined,
@@ -86,9 +85,9 @@ async function pullViaDatabase(campus: string, className: string): Promise<Schoo
     const result = await client.query<StudentRow>(
       `SELECT id, student_code, name, campus_code, class, year_level, archived
        FROM public.students
-       WHERE campus_code = $1 AND class = $2 AND archived = false
+       WHERE campus_code = $1 AND archived = false
        ORDER BY student_code NULLS LAST, name`,
-      [campus, className],
+      [campus],
     );
     return result.rows.map(mapRow);
   } finally {
@@ -96,16 +95,15 @@ async function pullViaDatabase(campus: string, className: string): Promise<Schoo
   }
 }
 
-export async function pullClassStudents(
+export async function pullCampusStudents(
   campus: string,
-  className: string,
 ): Promise<{ source: "rest" | "database"; students: SchoolStudent[] }> {
-  if (!campus || !className) {
-    throw new Error("campus and class are required");
+  if (!campus) {
+    throw new Error("campus is required");
   }
   if (config.supabaseUrl && restKey()) {
     try {
-      const students = await pullViaRest(campus, className);
+      const students = await pullViaRest(campus);
       // Anon/publishable keys can return 200 with zero rows under RLS.
       if (students.length > 0 || !config.databaseUrl) {
         return { source: "rest", students };
@@ -115,7 +113,7 @@ export async function pullClassStudents(
     }
   }
   if (config.databaseUrl) {
-    return { source: "database", students: await pullViaDatabase(campus, className) };
+    return { source: "database", students: await pullViaDatabase(campus) };
   }
   throw new Error(
     "Set SUPABASE_URL plus SUPABASE_SERVICE_ROLE_KEY (preferred) or SUPABASE_ANON_KEY",
@@ -223,12 +221,13 @@ export async function supabaseHealth(): Promise<void> {
   throw new Error("Set SUPABASE_URL plus SUPABASE_SERVICE_ROLE_KEY");
 }
 
-async function findStudentRest(userId: string): Promise<MatchedStudent | null> {
+async function findStudentRest(userId: string, campus: string): Promise<MatchedStudent | null> {
   const select =
     "id,student_code,name,campus_code,campus_id,class,class_year_id,year_level,archived";
   const byCode = new URLSearchParams({
     select,
     student_code: `eq.${userId}`,
+    campus_code: `eq.${campus}`,
     archived: "eq.false",
     limit: "1",
   });
@@ -244,6 +243,7 @@ async function findStudentRest(userId: string): Promise<MatchedStudent | null> {
   const byId = new URLSearchParams({
     select,
     id: `eq.${userId}`,
+    campus_code: `eq.${campus}`,
     archived: "eq.false",
     limit: "1",
   });
@@ -257,7 +257,7 @@ async function findStudentRest(userId: string): Promise<MatchedStudent | null> {
   return idRows[0] ? mapMatch(idRows[0]) : null;
 }
 
-async function findStudentDb(userId: string): Promise<MatchedStudent | null> {
+async function findStudentDb(userId: string, campus: string): Promise<MatchedStudent | null> {
   const client = new pg.Client({
     connectionString: config.databaseUrl,
     ssl: config.databaseUrl.includes("supabase") ? { rejectUnauthorized: false } : undefined,
@@ -267,10 +267,10 @@ async function findStudentDb(userId: string): Promise<MatchedStudent | null> {
     const result = await client.query<MatchRow>(
       `SELECT id, student_code, name, campus_code, campus_id, class, class_year_id, year_level, archived
        FROM public.students
-       WHERE archived = false AND (student_code = $1 OR id::text = $1)
+       WHERE archived = false AND campus_code = $2 AND (student_code = $1 OR id::text = $1)
        ORDER BY CASE WHEN student_code = $1 THEN 0 ELSE 1 END
        LIMIT 1`,
-      [userId],
+      [userId, campus],
     );
     return result.rows[0] ? mapMatch(result.rows[0]) : null;
   } finally {
@@ -278,15 +278,19 @@ async function findStudentDb(userId: string): Promise<MatchedStudent | null> {
   }
 }
 
-async function findStudentForDeviceUser(userId: string): Promise<MatchedStudent | null> {
+async function findStudentForDeviceUser(
+  userId: string,
+  campus: string,
+): Promise<MatchedStudent | null> {
+  if (!campus) return null;
   if (config.supabaseUrl && restKey()) {
     try {
-      return await findStudentRest(userId);
+      return await findStudentRest(userId, campus);
     } catch (err) {
       if (!config.databaseUrl) throw err;
     }
   }
-  if (config.databaseUrl) return findStudentDb(userId);
+  if (config.databaseUrl) return findStudentDb(userId, campus);
   throw new Error("Set SUPABASE_URL plus SUPABASE_SERVICE_ROLE_KEY");
 }
 
@@ -640,12 +644,15 @@ export async function listClasses(): Promise<SchoolClass[]> {
   });
 }
 
-export async function recordAttendancePunch(punch: PunchWrite): Promise<PunchResult> {
+export async function recordAttendancePunch(
+  punch: PunchWrite,
+  campus: string,
+): Promise<PunchResult> {
   const date = schoolDate(punch.recognizedAt);
   const keys = [...new Set([punch.userId, ...(punch.matchKeys || [])].map((key) => key.trim()).filter(Boolean))];
   let student: MatchedStudent | null = null;
   for (const key of keys) {
-    student = await findStudentForDeviceUser(key);
+    student = await findStudentForDeviceUser(key, campus);
     if (student) break;
   }
   if (!student) {
