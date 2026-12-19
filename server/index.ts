@@ -191,7 +191,7 @@ app.post("/users/pull", async (req, res) => {
 
     note(
       "users",
-      `${campus}/${className}: ${roster.students.length} supabase, ${matched.length} matched, ${missingOnDevice.length} missing on device`,
+      `refreshed ${campus}/${className}: ${roster.students.length} supabase, ${deviceUsers.length} device users, ${matched.length} matched, ${missingOnDevice.length} missing on device`,
     );
     res.json({
       ok: true,

@@ -34,6 +34,7 @@
           <button id="ping">Ping device</button>
           <button id="mqtt">Point MQTT</button>
           <button id="pull">Match class roster</button>
+          <button id="refresh-match">Refresh and rematch</button>
         </p>
         <div id="result" class="summary empty">No action yet.</div>
       </div>
@@ -102,7 +103,7 @@
         resultEl.innerHTML = `<table><thead><tr><th>Wanted MQTT</th><th>Device MQTT</th></tr></thead><tbody><tr><td>${escapeHtml(data.mqttUrl || "—")}</td><td>${escapeHtml(data.deviceMqtt || "unset")}</td></tr></tbody></table>`;
       }
 
-      function renderRoster(data) {
+      function renderRoster(data, refreshed) {
         if (!data.ok) {
           renderError(data.error || "Match failed");
           return;
@@ -115,6 +116,7 @@
         const matchedCount = (data.matched || []).length;
         resultEl.className = "summary";
         resultEl.innerHTML = [
+          refreshed ? `<div>Refreshed Supabase class roster and device users, then rematched.</div>` : "",
           `<div>Class <code>${escapeHtml(data.campus)}</code> / <code>${escapeHtml(data.class)}</code> · matched <strong>${matchedCount}</strong> of ${escapeHtml(data.supabase)} · device users ${escapeHtml(data.device)}</div>`,
           `<table><thead><tr><th>Student code</th><th>Name</th><th>Device</th></tr></thead><tbody>${
             rows.length
@@ -135,7 +137,8 @@
 
       document.getElementById("ping").onclick = () => post("/device/ping", renderPing);
       document.getElementById("mqtt").onclick = () => post("/device/mqtt", renderMqtt);
-      document.getElementById("pull").onclick = () => post("/users/pull", renderRoster);
+      document.getElementById("pull").onclick = () => post("/users/pull", (data) => renderRoster(data, false));
+      document.getElementById("refresh-match").onclick = () => post("/users/pull", (data) => renderRoster(data, true));
       refresh();
       setInterval(refresh, 3000);
     </script>
