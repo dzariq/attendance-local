@@ -1,6 +1,8 @@
 import pg from "pg";
 import { config } from "./config.js";
 
+export type DeviceSyncStatus = "on_device" | "missing";
+
 export type SchoolStudent = {
   id: string;
   studentCode: string | null;
@@ -9,6 +11,7 @@ export type SchoolStudent = {
   className: string;
   yearLevel: string;
   archived: boolean;
+  deviceSyncStatus: DeviceSyncStatus | null;
 };
 
 type StudentRow = {
@@ -19,6 +22,7 @@ type StudentRow = {
   class: string;
   year_level: string;
   archived: boolean;
+  device_sync_status?: string | null;
 };
 
 function restKey(): string {
@@ -40,6 +44,10 @@ function mapRow(row: StudentRow): SchoolStudent {
     className: String(row.class),
     yearLevel: String(row.year_level),
     archived: Boolean(row.archived),
+    deviceSyncStatus:
+      row.device_sync_status === "on_device" || row.device_sync_status === "missing"
+        ? row.device_sync_status
+        : null,
   };
 }
 
@@ -52,7 +60,7 @@ async function pullViaRest(campus: string): Promise<SchoolStudent[]> {
   const pageSize = 1000;
   for (let from = 0; from < 20_000; from += pageSize) {
     const params = new URLSearchParams({
-      select: "id,student_code,name,campus_code,class,year_level,archived",
+      select: "id,student_code,name,campus_code,class,year_level,archived,device_sync_status",
       campus_code: `eq.${campus}`,
       archived: "eq.false",
       order: "student_code.asc.nullslast,name.asc",
@@ -83,7 +91,7 @@ async function pullViaDatabase(campus: string): Promise<SchoolStudent[]> {
   await client.connect();
   try {
     const result = await client.query<StudentRow>(
-      `SELECT id, student_code, name, campus_code, class, year_level, archived
+      `SELECT id, student_code, name, campus_code, class, year_level, archived, device_sync_status
        FROM public.students
        WHERE campus_code = $1 AND archived = false
        ORDER BY student_code NULLS LAST, name`,
@@ -492,11 +500,73 @@ async function restPages<T>(path: string, params: URLSearchParams): Promise<T[]>
   return rows;
 }
 
+export async function updateDeviceSyncStatuses(
+  campus: string,
+  rows: Array<{ id: string; status: DeviceSyncStatus }>,
+): Promise<number> {
+  if (!campus || rows.length === 0) return 0;
+  const ids = rows.map((row) => row.id);
+  const statuses = rows.map((row) => row.status);
+  if (config.databaseUrl) {
+    const client = new pg.Client({
+      connectionString: config.databaseUrl,
+      ssl: config.databaseUrl.includes("supabase") ? { rejectUnauthorized: false } : undefined,
+    });
+    await client.connect();
+    try {
+      const result = await client.query(
+        `UPDATE public.students AS s
+         SET device_sync_status = v.status
+         FROM (
+           SELECT UNNEST($1::uuid[]) AS id, UNNEST($2::text[]) AS status
+         ) AS v
+         WHERE s.id = v.id
+           AND s.campus_code = $3
+           AND s.archived = false
+           AND s.device_sync_status IS DISTINCT FROM v.status`,
+        [ids, statuses, campus],
+      );
+      return result.rowCount ?? 0;
+    } finally {
+      await client.end();
+    }
+  }
+  if (!config.supabaseUrl || !restKey()) {
+    throw new Error("Set SUPABASE_URL plus SUPABASE_SERVICE_ROLE_KEY");
+  }
+  let updated = 0;
+  for (const status of ["on_device", "missing"] as const) {
+    const group = rows.filter((row) => row.status === status).map((row) => row.id);
+    for (let i = 0; i < group.length; i += 100) {
+      const chunk = group.slice(i, i + 100);
+      const params = new URLSearchParams({
+        id: `in.(${chunk.join(",")})`,
+        campus_code: `eq.${campus}`,
+        archived: "eq.false",
+      });
+      const res = await fetch(`${config.supabaseUrl}/rest/v1/students?${params}`, {
+        method: "PATCH",
+        headers: restHeaders({
+          "Content-Type": "application/json",
+          Prefer: "return=minimal",
+        }),
+        body: JSON.stringify({ device_sync_status: status }),
+      });
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`Supabase device sync status update failed (${res.status}): ${text.slice(0, 180)}`);
+      }
+      updated += chunk.length;
+    }
+  }
+  return updated;
+}
+
 export async function listActiveStudents(): Promise<SchoolStudent[]> {
   if (config.supabaseUrl && restKey()) {
     try {
       const params = new URLSearchParams({
-        select: "id,student_code,name,campus_code,class,year_level,archived",
+        select: "id,student_code,name,campus_code,class,year_level,archived,device_sync_status",
         archived: "eq.false",
         order: "campus_code.asc,class.asc,student_code.asc.nullslast,name.asc",
       });
@@ -516,7 +586,7 @@ export async function listActiveStudents(): Promise<SchoolStudent[]> {
   await client.connect();
   try {
     const result = await client.query<StudentRow>(
-      `SELECT id, student_code, name, campus_code, class, year_level, archived
+      `SELECT id, student_code, name, campus_code, class, year_level, archived, device_sync_status
        FROM public.students
        WHERE archived = false
        ORDER BY campus_code, class, student_code NULLS LAST, name`,

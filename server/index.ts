@@ -27,6 +27,8 @@ import {
   recordAttendancePunch,
   supabaseConfigured,
   supabaseHealth,
+  updateDeviceSyncStatuses,
+  type DeviceSyncStatus,
 } from "./supabase.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -192,10 +194,12 @@ app.post("/users/pull", async (req, res) => {
     const missingOnDevice = [];
     const missingCode = [];
     const matchedUserIds = new Set<string>();
+    const syncRows: Array<{ id: string; status: DeviceSyncStatus }> = [];
     for (const student of roster.students) {
       const key = deviceUserIdFor(student);
       if (!key) {
         missingCode.push({ id: student.id, name: student.name });
+        syncRows.push({ id: student.id, status: "missing" });
         continue;
       }
       const deviceUser =
@@ -213,6 +217,7 @@ app.post("/users/pull", async (req, res) => {
           face: deviceUser.face,
           passcode: deviceUser.passcode,
         });
+        syncRows.push({ id: student.id, status: "on_device" });
       } else {
         missingOnDevice.push({
           studentCode: student.studentCode,
@@ -220,15 +225,17 @@ app.post("/users/pull", async (req, res) => {
           deviceUserId: key,
           name: student.name,
         });
+        syncRows.push({ id: student.id, status: "missing" });
         if (syncDevice) {
           await ensureDeviceUser(key, student.name);
         }
       }
     }
 
+    const syncUpdated = await updateDeviceSyncStatuses(campus, syncRows);
     note(
       "users",
-      `refreshed ${campus}: ${roster.students.length} supabase, ${deviceUsers.length} device users, ${matched.length} matched, ${missingOnDevice.length} missing on device`,
+      `refreshed ${campus}: ${roster.students.length} supabase, ${deviceUsers.length} device users, ${matched.length} matched, ${missingOnDevice.length} missing on device, ${syncUpdated} device_sync_status updates`,
     );
     res.json({
       ok: true,
@@ -247,6 +254,7 @@ app.post("/users/pull", async (req, res) => {
           idCard: user.idCard || null,
           name: user.name,
         })),
+      deviceSyncUpdated: syncUpdated,
       syncedMissingToDevice: syncDevice,
     });
   } catch (err) {
@@ -314,8 +322,10 @@ app.get("/api/students", async (_req, res) => {
         yearLevel: string;
         onDevice: boolean;
         matchedOn: string | null;
+        deviceSyncStatus: DeviceSyncStatus;
       }>;
     }>();
+    const syncRows: Array<{ id: string; status: DeviceSyncStatus }> = [];
     for (const student of students) {
       const campusCode = student.campusCode || "";
       const className = student.className;
@@ -324,6 +334,8 @@ app.get("/api/students", async (_req, res) => {
       const key = deviceUserIdFor(student);
       const deviceUser =
         (key ? deviceByKey.get(key) : undefined) || deviceByKey.get(student.id);
+      const deviceSyncStatus: DeviceSyncStatus = deviceUser ? "on_device" : "missing";
+      syncRows.push({ id: student.id, status: deviceSyncStatus });
       group.students.push({
         studentCode: student.studentCode,
         name: student.name,
@@ -334,9 +346,11 @@ app.get("/api/students", async (_req, res) => {
             ? "userId"
             : "idCard"
           : null,
+        deviceSyncStatus,
       });
       groups.set(groupKey, group);
     }
+    if (campusCode) await updateDeviceSyncStatuses(campusCode, syncRows);
     res.json({
       ok: true,
       assignment: getAssignment(),

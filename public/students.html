@@ -28,7 +28,7 @@
   <body>
     <main>
       <h1>Students</h1>
-      <p>Active students from Supabase for the selected campus. A student matches the VF105 when the campus matches and <code>student_code</code> equals the device user id or Id number. Year and class filters only change this view.</p>
+      <p>Active students from Supabase for the selected campus. A student matches the VF105 when the campus matches and <code>student_code</code> equals the device user id or Id number. Rematch writes <code>device_sync_status</code> as <code>on_device</code> or <code>missing</code>. Year and class filters only change this view.</p>
       <nav>
         <a href="/">Gateway</a>
         <a href="/classes">Classes</a>
@@ -49,7 +49,7 @@
         </div>
         <table>
           <thead>
-            <tr><th>Class</th><th>Student code</th><th>Name</th><th>Device match</th></tr>
+            <tr><th>Class</th><th>Student code</th><th>Name</th><th>Device match</th><th>device_sync_status</th></tr>
           </thead>
           <tbody id="student-rows"></tbody>
         </table>
@@ -103,17 +103,18 @@
           if (selected && row.className !== selected) return false;
           return true;
         });
-        const matched = rows.filter((row) => row.onDevice).length;
+        const matched = rows.filter((row) => row.deviceSyncStatus === "on_device").length;
         document.getElementById("summary").textContent =
-          `${rows.length} students · ${matched} matched on the device`;
+          `${rows.length} students · ${matched} on_device`;
         document.getElementById("student-rows").innerHTML = rows.length
           ? rows.map((row) => `<tr>
               <td>${escapeHtml(row.className)}</td>
               <td>${escapeHtml(row.studentCode || "—")}</td>
               <td>${escapeHtml(row.name || "—")}</td>
               <td class="${row.onDevice ? "ok" : "bad"}">${row.onDevice ? "On device" : "Missing"}</td>
+              <td class="${row.deviceSyncStatus === "on_device" ? "ok" : "bad"}">${escapeHtml(row.deviceSyncStatus || "—")}</td>
             </tr>`).join("")
-          : `<tr><td colspan="4">No students for this filter.</td></tr>`;
+          : `<tr><td colspan="5">No students for this filter.</td></tr>`;
       }
 
       async function load() {
@@ -135,6 +136,7 @@
             studentCode: student.studentCode,
             name: student.name,
             onDevice: student.onDevice,
+            deviceSyncStatus: student.deviceSyncStatus || "",
           })),
         );
         const years = sortYears([...new Set(roster.map((row) => row.yearLevel).filter(Boolean))]);
