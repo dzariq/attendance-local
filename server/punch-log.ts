@@ -2,7 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export type PunchOutcome = "pending" | "saved" | "unmatched" | "blocked" | "failed";
+export type PunchOutcome = "pending" | "local" | "saved" | "unmatched" | "blocked" | "failed";
+
+/** Outcomes that are final. saved, unmatched and blocked remain on older entries. */
+export const SETTLED_OUTCOMES = new Set<PunchOutcome>(["local", "saved", "unmatched", "blocked"]);
 
 export type PunchLogEntry = {
   id: string;
@@ -11,7 +14,7 @@ export type PunchLogEntry = {
   name: string;
   idCard: string;
   modality: string;
-  campusCode: string;
+  campusCode?: string;
   outcome: PunchOutcome;
   reason: string;
 };
@@ -34,7 +37,7 @@ export function loadPunchLog() {
       entries.set(
         row.id,
         row.outcome === "pending"
-          ? { ...row, outcome: "failed", reason: "Gateway stopped before Supabase answered" }
+          ? { ...row, outcome: "failed", reason: "Gateway stopped before this punch was processed" }
           : row,
       );
     }
@@ -75,11 +78,4 @@ export function savePunchLogEntry(entry: PunchLogEntry) {
     else entries.delete(entry.id);
     throw err;
   }
-}
-
-/** Map a Supabase write error to a log outcome and a readable reason. */
-export function describeWriteError(message: string): { outcome: PunchOutcome; reason: string } {
-  const calendar = message.match(/(WEEKEND_BLOCKED|HOLIDAY_BLOCKED|FUTURE_DATE_BLOCKED):\s*([^"\\]*)/);
-  if (calendar) return { outcome: "blocked", reason: calendar[2].trim() || calendar[1] };
-  return { outcome: "failed", reason: message.slice(0, 200) };
 }

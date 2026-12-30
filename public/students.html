@@ -18,9 +18,6 @@
       nav a.current { background: #1c1917; color: white; }
       .ok { color: #166534; }
       .bad { color: #991b1b; }
-      #campus-toggle { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
-      #campus-toggle button { background: white; color: #1c1917; }
-      #campus-toggle button.current { background: #1c1917; color: white; }
       .filters { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
       select { font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid #d6d3d1; }
     </style>
@@ -28,7 +25,7 @@
   <body>
     <main>
       <h1>Students</h1>
-      <p>Active students from Supabase for the selected campus. A student matches the VF105 when the campus matches and <code>student_code</code> equals the device user id or Id number. Rematch writes <code>device_sync_status</code> as <code>on_device</code> or <code>missing</code>. Year and class filters only change this view.</p>
+      <p>Active students from Supabase for all campuses. A student matches the VF105 when <code>student_code</code> equals the device user id or Id number. This view is read-only.</p>
       <nav>
         <a href="/">Gateway</a>
         <a href="/classes">Classes</a>
@@ -36,7 +33,6 @@
         <a href="/attendance">Attendance</a>
         <a href="/device">Device</a>
       </nav>
-      <div id="campus-toggle">Campus</div>
       <div class="card">
         <div id="summary">Loading…</div>
         <div class="filters">
@@ -57,7 +53,6 @@
         </table>
       </div>
     </main>
-    <script src="/campus.js"></script>
     <script>
       function escapeHtml(value) {
         return String(value ?? "")
@@ -155,11 +150,6 @@
         renderTable();
       });
       document.getElementById("class-filter").addEventListener("change", renderTable);
-      mountCampusToggle(async () => {
-        document.getElementById("year-filter").value = "";
-        document.getElementById("class-filter").value = "";
-        await load();
-      });
       load();
     </script>
   </body>

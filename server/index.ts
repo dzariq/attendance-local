@@ -3,11 +3,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { config, detectLanIp, deviceMqttUrl } from "./config.js";
 import {
-  getAssignment,
-  loadAssignment,
-  saveCampus,
-} from "./assignment.js";
-import {
   getDeviceAddress,
   loadDeviceAddress,
   parseDeviceAddress,
@@ -16,7 +11,6 @@ import {
 } from "./device-address.js";
 import {
   deviceMatchKeys,
-  ensureDeviceUser,
   getDeviceUser,
   pingDevice,
   pointDeviceMqtt,
@@ -28,27 +22,22 @@ import {
   type DevicePunch,
 } from "./device.js";
 import {
-  describeWriteError,
   getPunchLogEntry,
   listPunchLog,
   loadPunchLog,
   savePunchLogEntry,
   type PunchLogEntry,
-  type PunchOutcome,
+  SETTLED_OUTCOMES,
 } from "./punch-log.js";
 import { publishMqtt, startMqttBroker } from "./mqtt.js";
 import {
   deviceUserIdFor,
   listActiveStudents,
   listAttendance,
-  listCampuses,
   listClasses,
-  pullCampusStudents,
-  recordAttendancePunch,
   schoolDate,
   supabaseConfigured,
   supabaseHealth,
-  updateDeviceSyncStatuses,
   type DeviceSyncStatus,
 } from "./supabase.js";
 
@@ -109,95 +98,41 @@ async function ensureDeviceMqtt() {
 }
 
 const punchesInFlight = new Set<string>();
-const SETTLED_OUTCOMES = new Set<PunchOutcome>(["saved", "unmatched", "blocked"]);
 
-/** Returns true once the punch has a settled outcome stored in the local log. */
+/** Returns true once the punch is stored in the local log. */
 async function handlePunch(record: DevicePunch, deviceSerial: string): Promise<boolean> {
   const id = `${deviceSerial}:${record.id || `${record.userId}@${record.recognizedAt}`}`;
   if (punchesInFlight.has(id)) return false;
   const previous = getPunchLogEntry(id);
-  const campus = getAssignment().campusCode;
-  if (previous?.outcome === "saved" || previous?.outcome === "blocked") return true;
+  if (previous && SETTLED_OUTCOMES.has(previous.outcome)) return true;
   punchesInFlight.add(id);
-  let entry: PunchLogEntry = previous || {
-    id,
-    recognizedAt: record.recognizedAt,
-    userId: record.userId,
-    name: record.name || record.userId,
-    idCard: "",
-    modality: record.modality,
-    campusCode: campus,
-    outcome: "pending",
-    reason: "",
-  };
-  let stored = true;
-  const log = (changes: Partial<PunchLogEntry>) => {
-    entry = { ...entry, ...changes };
-    try {
-      savePunchLogEntry(entry);
-      stored = true;
-    } catch (err) {
-      stored = false;
-      note("punch", `could not save local punch log: ${(err as Error).message}`);
-    }
-  };
   try {
-    if (!previous) log({});
     let lookupError = "";
     const deviceUser = await getDeviceUser(record.userId).catch((err: Error) => {
       lookupError = err.message;
       return null;
     });
-    if (deviceUser) log({ name: deviceUser.name, idCard: deviceUser.idCard });
-    const result = await recordAttendancePunch(
-      {
-        ...record,
-        matchKeys: deviceUser ? deviceMatchKeys(deviceUser) : [record.userId],
-      },
-      campus,
-    );
-    if (!result.matched) {
-      if (lookupError || !campus) {
-        log({
-          campusCode: campus,
-          outcome: "failed",
-          reason: lookupError
-            ? `Could not read the device user: ${lookupError}`
-            : "No campus selected",
-        });
-      } else {
-        log({
-          campusCode: campus,
-          outcome: "unmatched",
-          reason: `No matching student on campus ${campus}`,
-        });
-      }
-      note(
-        "punch",
-        `no Supabase student on campus ${campus || "unset"} for device user ${record.userId}; attendance not written`,
-      );
-    } else {
-      log({
-        campusCode: campus,
-        outcome: "saved",
-        reason:
-          result.action === "unchanged"
-            ? `Already recorded as ${result.status} for ${result.date}`
-            : `${result.studentCode || record.userId} marked ${result.status} for ${result.date}`,
-      });
-      note(
-        "punch",
-        `${result.studentCode || record.userId} ${result.date} ${result.action} (${result.status})`,
-      );
-    }
+    const entry: PunchLogEntry = {
+      id,
+      recognizedAt: record.recognizedAt,
+      userId: record.userId,
+      name: deviceUser?.name || record.name || record.userId,
+      idCard: deviceUser?.idCard || "",
+      modality: record.modality,
+      outcome: lookupError ? "failed" : "local",
+      reason: lookupError
+        ? `Could not read the device user: ${lookupError}`
+        : "Staff attendance is not connected yet",
+    };
+    savePunchLogEntry(entry);
+    note("punch", `${entry.name} ${entry.idCard || entry.userId} ${entry.recognizedAt} ${entry.outcome}`);
+    return entry.outcome === "local";
   } catch (err) {
-    const message = (err as Error).message;
-    log({ campusCode: campus, ...describeWriteError(message) });
-    note("punch", `Supabase attendance write failed: ${message}`);
+    note("punch", `could not save local punch log: ${(err as Error).message}`);
+    return false;
   } finally {
     punchesInFlight.delete(id);
   }
-  return stored && SETTLED_OUTCOMES.has(entry.outcome);
 }
 
 async function importStoredPunches() {
@@ -287,14 +222,9 @@ app.get("/api/attendance", async (req, res) => {
     res.status(400).json({ ok: false, error: "Choose a valid date" });
     return;
   }
-  const campusCode = getAssignment().campusCode;
-  if (!campusCode) {
-    res.status(400).json({ ok: false, error: "Select a campus first" });
-    return;
-  }
   try {
-    const rows = await listAttendance(campusCode, date);
-    res.json({ ok: true, campusCode, date, rows });
+    const rows = await listAttendance(date);
+    res.json({ ok: true, date, rows });
   } catch (err) {
     res.status(502).json({ ok: false, error: (err as Error).message });
   }
@@ -355,7 +285,6 @@ app.get("/status", async (_req, res) => {
     mqttUrl: deviceMqttUrl(),
     deviceMqtt,
     lanIp: detectLanIp(),
-    campusCode: getAssignment().campusCode,
     supabaseConfigured: supabaseConfigured(),
     events,
   });
@@ -379,125 +308,10 @@ app.post("/device/mqtt", async (_req, res) => {
   }
 });
 
-app.post("/users/pull", async (req, res) => {
-  try {
-    const assignment = getAssignment();
-    const campus = String(req.body?.campus || assignment.campusCode || "").trim();
-    const syncDevice = Boolean(req.body?.syncDevice);
-    const roster = await pullCampusStudents(campus);
-    const deviceUsers = await pullUsers();
-    const deviceByKey = new Map<string, (typeof deviceUsers)[number]>();
-    for (const user of deviceUsers) {
-      for (const key of deviceMatchKeys(user)) {
-        if (!deviceByKey.has(key)) deviceByKey.set(key, user);
-      }
-    }
-
-    const matched = [];
-    const missingOnDevice = [];
-    const missingCode = [];
-    const matchedUserIds = new Set<string>();
-    const syncRows: Array<{ id: string; status: DeviceSyncStatus }> = [];
-    for (const student of roster.students) {
-      const key = deviceUserIdFor(student);
-      if (!key) {
-        missingCode.push({ id: student.id, name: student.name });
-        syncRows.push({ id: student.id, status: "missing" });
-        continue;
-      }
-      const deviceUser =
-        deviceByKey.get(key) ||
-        (student.id ? deviceByKey.get(student.id) : undefined);
-      if (deviceUser) {
-        matchedUserIds.add(deviceUser.userId);
-        matched.push({
-          studentCode: student.studentCode,
-          studentId: student.id,
-          deviceUserId: deviceUser.userId,
-          idCard: deviceUser.idCard || null,
-          matchedOn: deviceUser.userId === key ? "userId" : "idCard",
-          name: student.name,
-          face: deviceUser.face,
-          passcode: deviceUser.passcode,
-        });
-        syncRows.push({ id: student.id, status: "on_device" });
-      } else {
-        missingOnDevice.push({
-          studentCode: student.studentCode,
-          studentId: student.id,
-          deviceUserId: key,
-          name: student.name,
-        });
-        syncRows.push({ id: student.id, status: "missing" });
-        if (syncDevice) {
-          await ensureDeviceUser(key, student.name);
-        }
-      }
-    }
-
-    const syncUpdated = await updateDeviceSyncStatuses(campus, syncRows);
-    note(
-      "users",
-      `refreshed ${campus}: ${roster.students.length} supabase, ${deviceUsers.length} device users, ${matched.length} matched, ${missingOnDevice.length} missing on device, ${syncUpdated} device_sync_status updates`,
-    );
-    res.json({
-      ok: true,
-      source: roster.source,
-      campus,
-      matchRule: "campus + students.student_code == VF105 userId or extra.idCard; fallback students.id; never name",
-      supabase: roster.students.length,
-      device: deviceUsers.length,
-      matched,
-      missingOnDevice,
-      missingCode,
-      unmatchedDeviceUsers: deviceUsers
-        .filter((user) => !matchedUserIds.has(user.userId))
-        .map((user) => ({
-          userId: user.userId,
-          idCard: user.idCard || null,
-          name: user.name,
-        })),
-      deviceSyncUpdated: syncUpdated,
-      syncedMissingToDevice: syncDevice,
-    });
-  } catch (err) {
-    note("users", `pull failed: ${(err as Error).message}`);
-    res.status(502).json({ ok: false, error: (err as Error).message });
-  }
-});
-
-app.get("/api/campuses", async (_req, res) => {
-  try {
-    const campuses = await listCampuses();
-    res.json({ ok: true, selected: getAssignment().campusCode, campuses });
-  } catch (err) {
-    res.status(502).json({ ok: false, error: (err as Error).message });
-  }
-});
-
-app.post("/api/campus", async (req, res) => {
-  try {
-    const campusCode = String(req.body?.campusCode || "").trim();
-    const campuses = await listCampuses();
-    if (!campuses.some((campus) => campus.campusCode === campusCode)) {
-      res.status(400).json({ ok: false, error: "Campus not found in Supabase" });
-      return;
-    }
-    const assignment = saveCampus(campusCode);
-    note("campus", `selected campus ${campusCode}`);
-    res.json({ ok: true, assignment });
-  } catch (err) {
-    res.status(502).json({ ok: false, error: (err as Error).message });
-  }
-});
-
 app.get("/api/classes", async (_req, res) => {
   try {
-    const campusCode = getAssignment().campusCode;
-    const classes = (await listClasses()).filter(
-      (row) => !campusCode || row.campusCode === campusCode,
-    );
-    res.json({ ok: true, assignment: getAssignment(), classes });
+    const classes = await listClasses();
+    res.json({ ok: true, classes });
   } catch (err) {
     res.status(502).json({ ok: false, error: (err as Error).message });
   }
@@ -505,10 +319,7 @@ app.get("/api/classes", async (_req, res) => {
 
 app.get("/api/students", async (_req, res) => {
   try {
-    const campusCode = getAssignment().campusCode;
-    const students = (await listActiveStudents()).filter(
-      (student) => !campusCode || student.campusCode === campusCode,
-    );
+    const students = await listActiveStudents();
     const deviceUsers = await pullUsers();
     const deviceByKey = new Map<string, (typeof deviceUsers)[number]>();
     for (const user of deviceUsers) {
@@ -528,7 +339,6 @@ app.get("/api/students", async (_req, res) => {
         deviceSyncStatus: DeviceSyncStatus;
       }>;
     }>();
-    const syncRows: Array<{ id: string; status: DeviceSyncStatus }> = [];
     for (const student of students) {
       const campusCode = student.campusCode || "";
       const className = student.className;
@@ -538,7 +348,6 @@ app.get("/api/students", async (_req, res) => {
       const deviceUser =
         (key ? deviceByKey.get(key) : undefined) || deviceByKey.get(student.id);
       const deviceSyncStatus: DeviceSyncStatus = deviceUser ? "on_device" : "missing";
-      syncRows.push({ id: student.id, status: deviceSyncStatus });
       group.students.push({
         studentCode: student.studentCode,
         name: student.name,
@@ -553,10 +362,8 @@ app.get("/api/students", async (_req, res) => {
       });
       groups.set(groupKey, group);
     }
-    if (campusCode) await updateDeviceSyncStatuses(campusCode, syncRows);
     res.json({
       ok: true,
-      assignment: getAssignment(),
       deviceUsers: deviceUsers.length,
       groups: [...groups.values()],
     });
@@ -565,7 +372,6 @@ app.get("/api/students", async (_req, res) => {
   }
 });
 
-loadAssignment();
 loadDeviceAddress();
 loadPunchLog();
 
@@ -592,7 +398,7 @@ setInterval(() => {
 app.listen(config.httpPort, "0.0.0.0", () => {
   console.log(`attendance-local http://127.0.0.1:${config.httpPort}`);
   console.log(`MQTT for VF105: ${deviceMqttUrl()}`);
-  console.log("Students and attendance: Supabase");
+  console.log("Device punches: data/punch-log.json");
   void importStoredPunches().catch((err) =>
     note("punch", `could not read stored device punches: ${(err as Error).message}`),
   );

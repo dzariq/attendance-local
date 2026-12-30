@@ -212,18 +212,6 @@ export async function pointDeviceMqtt(mqttUrl: string): Promise<void> {
   await authedPost("/setConfig", { mqtt: { addr: mqttUrl } });
 }
 
-/** Create a device user whose userId is the stable school code. Does not enroll a face. */
-export async function ensureDeviceUser(userId: string, name: string): Promise<void> {
-  const existing = await authedPost("/getUser", { page: 0, size: 10, userId });
-  const content = (existing.data as { content?: unknown[] } | null)?.content;
-  const body = [{ userId, name, extra: {} }];
-  if (Array.isArray(content) && content.length > 0) {
-    await authedPost("/modifyUser", body);
-    return;
-  }
-  await authedPost("/insertUser", body);
-}
-
 export async function pullUsers(): Promise<DeviceUser[]> {
   const byId = new Map<string, DeviceUser>();
   const pageSize = 50;

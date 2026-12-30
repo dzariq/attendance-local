@@ -17,9 +17,6 @@
       nav a { color: #1c1917; background: white; border-radius: 8px; padding: 8px 12px; text-decoration: none; box-shadow: 0 1px 2px rgb(0 0 0 / 6%); }
       nav a.current { background: #1c1917; color: white; }
       .bad { color: #991b1b; }
-      #campus-toggle { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
-      #campus-toggle button { background: white; color: #1c1917; border: 0; border-radius: 8px; padding: 8px 12px; cursor: pointer; }
-      #campus-toggle button.current { background: #1c1917; color: white; }
       .filters { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
       select { font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid #d6d3d1; }
     </style>
@@ -27,7 +24,7 @@
   <body>
     <main>
       <h1>Classes</h1>
-      <p>Classes come from Supabase for the selected campus. The VF105 matches students on that campus by <code>student_code</code>, not by class.</p>
+      <p>Classes come from Supabase for all campuses.</p>
       <nav>
         <a href="/">Gateway</a>
         <a class="current" href="/classes">Classes</a>
@@ -35,7 +32,6 @@
         <a href="/attendance">Attendance</a>
         <a href="/device">Device</a>
       </nav>
-      <div id="campus-toggle">Campus</div>
       <div class="card">
         <div id="summary">Loading…</div>
         <div class="filters">
@@ -47,7 +43,6 @@
         <div id="classes"></div>
       </div>
     </main>
-    <script src="/campus.js"></script>
     <script>
       const summaryEl = document.getElementById("summary");
       const classesEl = document.getElementById("classes");
@@ -111,10 +106,6 @@
       }
 
       document.getElementById("year-filter").addEventListener("change", renderClasses);
-      mountCampusToggle(async () => {
-        document.getElementById("year-filter").value = "";
-        await load();
-      });
       load();
     </script>
   </body>

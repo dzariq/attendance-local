@@ -23,9 +23,6 @@
       .warn { color: #92400e; }
       h2 { font-size: 1.1rem; margin: 0 0 8px; }
       .log-wrap { max-height: 360px; overflow: auto; }
-      #campus-toggle { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
-      #campus-toggle button { background: white; color: #1c1917; }
-      #campus-toggle button.current { background: #1c1917; color: white; }
       .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
       select, input { font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid #d6d3d1; background: white; }
     </style>
@@ -33,7 +30,7 @@
   <body>
     <main>
       <h1>Attendance</h1>
-      <p>Every granted VF105 punch, followed by Supabase attendance for the selected campus on one date. This view is read-only and refreshes automatically.</p>
+      <p>Every granted VF105 punch, followed by Supabase student attendance for all campuses on one date. This view is read-only and refreshes automatically.</p>
       <nav>
         <a href="/">Gateway</a>
         <a href="/classes">Classes</a>
@@ -41,7 +38,6 @@
         <a class="current" href="/attendance">Attendance</a>
         <a href="/device">Device</a>
       </nav>
-      <div id="campus-toggle">Campus</div>
       <div class="card">
         <h2>Device punches</h2>
         <div id="log-summary">Loading…</div>
@@ -55,7 +51,7 @@
         </div>
       </div>
       <div class="card">
-        <h2>Supabase attendance</h2>
+        <h2>Supabase student attendance</h2>
         <div id="summary">Loading…</div>
         <div id="refreshed" class="muted"></div>
         <div class="filters">
@@ -80,7 +76,6 @@
         </div>
       </div>
     </main>
-    <script src="/campus.js"></script>
     <script>
       const REFRESH_MS = 5000;
       const dateFilter = document.getElementById("date-filter");
@@ -151,7 +146,7 @@
           (!year || row.yearLevel === year) && (!selected || row.className === selected));
         const punches = visible.filter((row) => row.punchAt).length;
         summary.className = "";
-        summary.textContent = `${loaded.campusCode} · ${loaded.date} · ${visible.length} records · ${punches} with a punch time`;
+        summary.textContent = `${loaded.date} · ${visible.length} records · ${punches} with a punch time`;
         const html = visible.length
           ? visible.map((row) => `<tr>
               <td>${escapeHtml(row.studentCode || "—")}</td>
@@ -203,12 +198,7 @@
             showError(data.error || "Could not load attendance");
             return;
           }
-          if (loaded && loaded.campusCode !== data.campusCode) {
-            yearFilter.value = "";
-            classFilter.value = "";
-            mountCampusToggle(onCampusChange);
-          }
-          loaded = { campusCode: data.campusCode, date: data.date };
+          loaded = { date: data.date };
           rows = [...(data.rows || [])].sort((a, b) => {
             if (a.punchAt && b.punchAt) return b.punchAt.localeCompare(a.punchAt);
             if (a.punchAt) return -1;
@@ -225,12 +215,6 @@
         }
       }
 
-      async function onCampusChange() {
-        yearFilter.value = "";
-        classFilter.value = "";
-        await load();
-      }
-
       dateFilter.value = new Intl.DateTimeFormat("en-CA", {
         timeZone: "Asia/Kuala_Lumpur",
         year: "numeric",
@@ -245,7 +229,6 @@
         renderTable();
       });
       classFilter.addEventListener("change", renderTable);
-      mountCampusToggle(onCampusChange);
       load();
       const logSummary = document.getElementById("log-summary");
       const logBody = document.getElementById("log-rows");
@@ -261,6 +244,7 @@
       });
       const outcomes = {
         pending: ["Checking…", ""],
+        local: ["Local only", ""],
         saved: ["Saved", "ok"],
         unmatched: ["Unmatched", "warn"],
         blocked: ["Blocked", "bad"],
