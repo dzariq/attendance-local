@@ -10,12 +10,10 @@ import {
   type DeviceAddress,
 } from "./device-address.js";
 import {
-  deviceMatchKeys,
   getDeviceUser,
   pingDevice,
   pointDeviceMqtt,
   pullStoredPunches,
-  pullUsers,
   punchesFromMqtt,
   readMqttAddr,
   testDeviceAddress,
@@ -30,17 +28,6 @@ import {
   SETTLED_OUTCOMES,
 } from "./punch-log.js";
 import { publishMqtt, startMqttBroker } from "./mqtt.js";
-import {
-  deviceUserIdFor,
-  listActiveStudents,
-  listAttendance,
-  listClasses,
-  schoolDate,
-  supabaseConfigured,
-  supabaseHealth,
-  type DeviceSyncStatus,
-} from "./supabase.js";
-
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 type EventRow = { at: string; kind: string; detail: string };
@@ -57,8 +44,6 @@ let deviceOk = false;
 let deviceError = "";
 let deviceMqtt = "";
 let deviceSerialNo = "";
-let supabaseOk = false;
-let supabaseError = "";
 
 async function refreshDevice() {
   try {
@@ -72,17 +57,6 @@ async function refreshDevice() {
     deviceOk = false;
     deviceError = (err as Error).message;
     throw err;
-  }
-}
-
-async function refreshSupabase() {
-  try {
-    await supabaseHealth();
-    supabaseOk = true;
-    supabaseError = "";
-  } catch (err) {
-    supabaseOk = false;
-    supabaseError = (err as Error).message;
   }
 }
 
@@ -122,7 +96,7 @@ async function handlePunch(record: DevicePunch, deviceSerial: string): Promise<b
       outcome: lookupError ? "failed" : "local",
       reason: lookupError
         ? `Could not read the device user: ${lookupError}`
-        : "Staff attendance is not connected yet",
+        : "Saved to the local punch log",
     };
     savePunchLogEntry(entry);
     note("punch", `${entry.name} ${entry.idCard || entry.userId} ${entry.recognizedAt} ${entry.outcome}`);
@@ -196,38 +170,12 @@ app.use((_req, res, next) => {
   next();
 });
 app.use(express.static(path.join(__dirname, "..", "public")));
-app.get("/classes", (_req, res) => {
-  res.sendFile(path.join(__dirname, "..", "public", "classes.html"));
-});
-app.get("/students", (_req, res) => {
-  res.sendFile(path.join(__dirname, "..", "public", "students.html"));
-});
-
 app.get("/attendance", (_req, res) => {
   res.sendFile(path.join(__dirname, "..", "public", "attendance.html"));
 });
 
 app.get("/api/punch-log", (_req, res) => {
   res.json({ ok: true, ...listPunchLog() });
-});
-
-app.get("/api/attendance", async (req, res) => {
-  const date = String(req.query.date || schoolDate(new Date().toISOString()));
-  const parsed = new Date(`${date}T00:00:00Z`);
-  if (
-    !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
-    Number.isNaN(parsed.getTime()) ||
-    parsed.toISOString().slice(0, 10) !== date
-  ) {
-    res.status(400).json({ ok: false, error: "Choose a valid date" });
-    return;
-  }
-  try {
-    const rows = await listAttendance(date);
-    res.json({ ok: true, date, rows });
-  } catch (err) {
-    res.status(502).json({ ok: false, error: (err as Error).message });
-  }
 });
 
 app.get("/device", (_req, res) => {
@@ -274,18 +222,14 @@ app.post("/api/device-address", async (req, res) => {
   res.json({ ok: true, address: saved, deviceOk, deviceError });
 });
 
-app.get("/status", async (_req, res) => {
-  await refreshSupabase();
+app.get("/status", (_req, res) => {
   res.json({
-    supabaseOk,
-    supabaseError,
     deviceUrl: `http://${config.deviceIp}:${config.devicePort}`,
     deviceOk,
     deviceError,
     mqttUrl: deviceMqttUrl(),
     deviceMqtt,
     lanIp: detectLanIp(),
-    supabaseConfigured: supabaseConfigured(),
     events,
   });
 });
@@ -308,70 +252,6 @@ app.post("/device/mqtt", async (_req, res) => {
   }
 });
 
-app.get("/api/classes", async (_req, res) => {
-  try {
-    const classes = await listClasses();
-    res.json({ ok: true, classes });
-  } catch (err) {
-    res.status(502).json({ ok: false, error: (err as Error).message });
-  }
-});
-
-app.get("/api/students", async (_req, res) => {
-  try {
-    const students = await listActiveStudents();
-    const deviceUsers = await pullUsers();
-    const deviceByKey = new Map<string, (typeof deviceUsers)[number]>();
-    for (const user of deviceUsers) {
-      for (const key of deviceMatchKeys(user)) {
-        if (!deviceByKey.has(key)) deviceByKey.set(key, user);
-      }
-    }
-    const groups = new Map<string, {
-      campusCode: string;
-      className: string;
-      students: Array<{
-        studentCode: string | null;
-        name: string;
-        yearLevel: string;
-        onDevice: boolean;
-        matchedOn: string | null;
-        deviceSyncStatus: DeviceSyncStatus;
-      }>;
-    }>();
-    for (const student of students) {
-      const campusCode = student.campusCode || "";
-      const className = student.className;
-      const groupKey = `${campusCode}/${className}`;
-      const group = groups.get(groupKey) || { campusCode, className, students: [] };
-      const key = deviceUserIdFor(student);
-      const deviceUser =
-        (key ? deviceByKey.get(key) : undefined) || deviceByKey.get(student.id);
-      const deviceSyncStatus: DeviceSyncStatus = deviceUser ? "on_device" : "missing";
-      group.students.push({
-        studentCode: student.studentCode,
-        name: student.name,
-        yearLevel: student.yearLevel,
-        onDevice: Boolean(deviceUser),
-        matchedOn: deviceUser
-          ? deviceUser.userId === key
-            ? "userId"
-            : "idCard"
-          : null,
-        deviceSyncStatus,
-      });
-      groups.set(groupKey, group);
-    }
-    res.json({
-      ok: true,
-      deviceUsers: deviceUsers.length,
-      groups: [...groups.values()],
-    });
-  } catch (err) {
-    res.status(502).json({ ok: false, error: (err as Error).message });
-  }
-});
-
 loadDeviceAddress();
 loadPunchLog();
 
@@ -385,9 +265,6 @@ try {
 } catch (err) {
   note("device", (err as Error).message);
 }
-
-await refreshSupabase();
-if (!supabaseOk) note("supabase", supabaseError);
 
 setInterval(() => {
   void refreshDevice()

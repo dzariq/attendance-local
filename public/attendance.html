@@ -10,7 +10,6 @@
       main { max-width: 920px; margin: 0 auto; padding: 32px 20px 64px; }
       h1 { font-size: 1.6rem; margin: 0 0 8px; }
       .card { background: white; border-radius: 12px; padding: 16px 18px; margin: 16px 0; box-shadow: 0 1px 2px rgb(0 0 0 / 6%); }
-      .table-wrap { overflow-x: auto; }
       table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 0.95rem; }
       th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #e7e5e4; }
       th { font-size: 0.8rem; color: #57534e; }
@@ -19,219 +18,37 @@
       nav a.current { background: #1c1917; color: white; }
       .ok { color: #166534; }
       .bad { color: #991b1b; }
-      .muted { color: #57534e; font-size: 0.85rem; margin-top: 4px; }
       .warn { color: #92400e; }
-      h2 { font-size: 1.1rem; margin: 0 0 8px; }
-      .log-wrap { max-height: 360px; overflow: auto; }
-      .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
-      select, input { font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid #d6d3d1; background: white; }
+      .muted { color: #57534e; font-size: 0.85rem; margin-top: 4px; }
+      .log-wrap { overflow-x: auto; }
     </style>
   </head>
   <body>
     <main>
       <h1>Attendance</h1>
-      <p>Every granted VF105 punch, followed by Supabase student attendance for all campuses on one date. This view is read-only and refreshes automatically.</p>
+      <p>Every granted VF105 punch, saved on this computer. Times are in Malaysia time. This view is read-only and refreshes every 2 seconds.</p>
       <nav>
         <a href="/">Gateway</a>
-        <a href="/classes">Classes</a>
-        <a href="/students">Students</a>
         <a class="current" href="/attendance">Attendance</a>
         <a href="/device">Device</a>
       </nav>
       <div class="card">
-        <h2>Device punches</h2>
         <div id="log-summary">Loading…</div>
+        <div id="refreshed" class="muted"></div>
         <div class="log-wrap">
           <table>
             <thead>
-              <tr><th>Time (MYT)</th><th>Device user</th><th>Id number</th><th>Supabase</th></tr>
+              <tr><th>Time (MYT)</th><th>Device user</th><th>Id number</th><th>Status</th></tr>
             </thead>
             <tbody id="log-rows"></tbody>
           </table>
         </div>
       </div>
-      <div class="card">
-        <h2>Supabase student attendance</h2>
-        <div id="summary">Loading…</div>
-        <div id="refreshed" class="muted"></div>
-        <div class="filters">
-          <label for="date-filter">Date</label>
-          <input id="date-filter" type="date" required />
-          <label for="year-filter">Year</label>
-          <select id="year-filter">
-            <option value="">All years</option>
-          </select>
-          <label for="class-filter">Class</label>
-          <select id="class-filter">
-            <option value="">All classes</option>
-          </select>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr><th>Student code</th><th>Name</th><th>Class</th><th>Date</th><th>Status</th><th>Punch time (MYT)</th></tr>
-            </thead>
-            <tbody id="attendance-rows"></tbody>
-          </table>
-        </div>
-      </div>
     </main>
     <script>
-      const REFRESH_MS = 5000;
-      const dateFilter = document.getElementById("date-filter");
-      const yearFilter = document.getElementById("year-filter");
-      const classFilter = document.getElementById("class-filter");
-      const summary = document.getElementById("summary");
-      const refreshed = document.getElementById("refreshed");
-      const body = document.getElementById("attendance-rows");
-      const timeFormat = new Intl.DateTimeFormat("en-GB", {
-        timeZone: "Asia/Kuala_Lumpur",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        hourCycle: "h23",
-      });
-      const yearOrder = ["Nursery", "Reception", "Y1", "Y2", "Y3", "Y4", "Y5", "Y6", "Y7", "Y8", "Y9", "Y10", "Y11"];
-
-      let rows = [];
-      let loaded = null;
-      let requestId = 0;
-      let inFlight = false;
-
-      function escapeHtml(value) {
-        return String(value ?? "")
-          .replaceAll("&", "&amp;")
-          .replaceAll("<", "&lt;")
-          .replaceAll(">", "&gt;")
-          .replaceAll('"', "&quot;");
-      }
-
-      function sortYears(years) {
-        return years.sort((a, b) => {
-          const ai = yearOrder.indexOf(a);
-          const bi = yearOrder.indexOf(b);
-          if (ai === -1 && bi === -1) return a.localeCompare(b);
-          if (ai === -1) return 1;
-          if (bi === -1) return -1;
-          return ai - bi;
-        });
-      }
-
-      function setOptions(select, allLabel, values) {
-        const previous = select.value;
-        if (previous && !values.includes(previous)) values = [...values, previous];
-        const html = `<option value="">${allLabel}</option>${values
-          .map((value) => `<option value="${escapeHtml(value)}">${escapeHtml(value)}</option>`)
-          .join("")}`;
-        if (select.dataset.options === html) return;
-        select.dataset.options = html;
-        select.innerHTML = html;
-        select.value = previous;
-      }
-
-      function fillFilters() {
-        setOptions(yearFilter, "All years", sortYears([...new Set(rows.map((row) => row.yearLevel).filter(Boolean))]));
-        const year = yearFilter.value;
-        const classes = [...new Set(
-          rows.filter((row) => !year || row.yearLevel === year).map((row) => row.className).filter(Boolean),
-        )].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-        setOptions(classFilter, "All classes", classes);
-      }
-
-      function renderTable() {
-        if (!loaded) return;
-        const year = yearFilter.value;
-        const selected = classFilter.value;
-        const visible = rows.filter((row) =>
-          (!year || row.yearLevel === year) && (!selected || row.className === selected));
-        const punches = visible.filter((row) => row.punchAt).length;
-        summary.className = "";
-        summary.textContent = `${loaded.date} · ${visible.length} records · ${punches} with a punch time`;
-        const html = visible.length
-          ? visible.map((row) => `<tr>
-              <td>${escapeHtml(row.studentCode || "—")}</td>
-              <td>${escapeHtml(row.name || "—")}</td>
-              <td>${escapeHtml(row.className || "—")}</td>
-              <td>${escapeHtml(row.date)}</td>
-              <td class="${row.status === "present" ? "ok" : row.status === "absent" ? "bad" : ""}">${escapeHtml(row.status)}</td>
-              <td>${row.punchAt ? escapeHtml(timeFormat.format(new Date(row.punchAt))) : "—"}</td>
-            </tr>`).join("")
-          : `<tr><td colspan="6">No attendance for this date and filter.</td></tr>`;
-        if (body.dataset.rendered !== html) {
-          body.dataset.rendered = html;
-          body.innerHTML = html;
-        }
-      }
-
-      function showError(message) {
-        summary.className = "bad";
-        summary.textContent = message;
-      }
-
-      async function load({ background = false } = {}) {
-        if (background && inFlight) return;
-        const id = ++requestId;
-        const date = dateFilter.value;
-        if (!date) {
-          inFlight = false;
-          loaded = null;
-          rows = [];
-          body.innerHTML = "";
-          delete body.dataset.rendered;
-          showError("Choose a date");
-          return;
-        }
-        if (!background) {
-          loaded = null;
-          rows = [];
-          body.innerHTML = "";
-          delete body.dataset.rendered;
-          summary.className = "";
-          summary.textContent = "Loading…";
-        }
-        inFlight = true;
-        try {
-          const res = await fetch(`/api/attendance?date=${encodeURIComponent(date)}`);
-          const data = await res.json();
-          if (id !== requestId) return;
-          if (!data.ok) {
-            showError(data.error || "Could not load attendance");
-            return;
-          }
-          loaded = { date: data.date };
-          rows = [...(data.rows || [])].sort((a, b) => {
-            if (a.punchAt && b.punchAt) return b.punchAt.localeCompare(a.punchAt);
-            if (a.punchAt) return -1;
-            if (b.punchAt) return 1;
-            return 0;
-          });
-          fillFilters();
-          renderTable();
-          refreshed.textContent = `Last refreshed ${timeFormat.format(new Date())} MYT`;
-        } catch {
-          if (id === requestId) showError("Could not reach the gateway");
-        } finally {
-          if (id === requestId) inFlight = false;
-        }
-      }
-
-      dateFilter.value = new Intl.DateTimeFormat("en-CA", {
-        timeZone: "Asia/Kuala_Lumpur",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-      }).format(new Date());
-
-      dateFilter.addEventListener("change", () => load());
-      yearFilter.addEventListener("change", () => {
-        classFilter.value = "";
-        fillFilters();
-        renderTable();
-      });
-      classFilter.addEventListener("change", renderTable);
-      load();
       const logSummary = document.getElementById("log-summary");
       const logBody = document.getElementById("log-rows");
+      const refreshed = document.getElementById("refreshed");
       const dateTimeFormat = new Intl.DateTimeFormat("sv-SE", {
         timeZone: "Asia/Kuala_Lumpur",
         year: "numeric",
@@ -242,9 +59,16 @@
         second: "2-digit",
         hourCycle: "h23",
       });
+      const timeFormat = new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Kuala_Lumpur",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hourCycle: "h23",
+      });
       const outcomes = {
         pending: ["Checking…", ""],
-        local: ["Local only", ""],
+        local: ["Logged", "ok"],
         saved: ["Saved", "ok"],
         unmatched: ["Unmatched", "warn"],
         blocked: ["Blocked", "bad"],
@@ -252,6 +76,14 @@
       };
       let logInFlight = false;
       let logRendered = "";
+
+      function escapeHtml(value) {
+        return String(value ?? "")
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;");
+      }
 
       async function loadLog() {
         if (logInFlight) return;
@@ -280,7 +112,8 @@
             logRendered = html;
             logBody.innerHTML = html;
           }
-        } catch (err) {
+          refreshed.textContent = `Last refreshed ${timeFormat.format(new Date())} MYT`;
+        } catch {
           logSummary.className = "bad";
           logSummary.textContent = "Could not load device punches";
         } finally {
@@ -292,10 +125,6 @@
       setInterval(() => {
         if (!document.hidden) loadLog();
       }, 2000);
-
-      setInterval(() => {
-        if (!document.hidden && dateFilter.value) load({ background: true });
-      }, REFRESH_MS);
     </script>
   </body>
 </html>

@@ -35,8 +35,6 @@
       <p>LAN gateway for the VF105. Granted device punches are logged on this Mac and shown on the Attendance page.</p>
       <nav>
         <a class="current" href="/">Gateway</a>
-        <a href="/classes">Classes</a>
-        <a href="/students">Students</a>
         <a href="/attendance">Attendance</a>
         <a href="/device">Device</a>
       </nav>
@@ -82,7 +80,6 @@
         const res = await fetch("/status");
         const data = await res.json();
         statusEl.innerHTML = [
-          `<div>Supabase: <span class="${data.supabaseOk ? "ok" : "bad"}">${data.supabaseOk ? "reachable" : escapeHtml(data.supabaseError || "not ready")}</span></div>`,
           `<div>Device: <code>${escapeHtml(data.deviceUrl)}</code> · <span class="${data.deviceOk ? "ok" : "bad"}">${data.deviceOk ? "reachable" : escapeHtml(data.deviceError || "unknown")}</span></div>`,
           `<div>MQTT: <code>${escapeHtml(data.mqttUrl)}</code> · device currently <code>${escapeHtml(data.deviceMqtt || "unset")}</code></div>`,
         ].join("");

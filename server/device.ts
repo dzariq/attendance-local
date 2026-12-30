@@ -26,10 +26,6 @@ export function idCardFromExtra(extra: unknown): string {
   return raw == null ? "" : String(raw).trim();
 }
 
-export function deviceMatchKeys(user: DeviceUser): string[] {
-  return [...new Set([user.userId, user.idCard].map((key) => key.trim()).filter(Boolean))];
-}
-
 export type DevicePunch = {
   id?: string;
   userId: string;
@@ -210,75 +206,6 @@ export async function readMqttAddr(): Promise<string> {
 
 export async function pointDeviceMqtt(mqttUrl: string): Promise<void> {
   await authedPost("/setConfig", { mqtt: { addr: mqttUrl } });
-}
-
-export async function pullUsers(): Promise<DeviceUser[]> {
-  const byId = new Map<string, DeviceUser>();
-  const pageSize = 50;
-  let page = 0;
-  let totalPage = 1;
-  while (page < totalPage && page < 40) {
-    const envelope = await authedPost("/getUser", { page, size: pageSize });
-    const payload = envelope.data as {
-      content?: Record<string, unknown>[];
-      totalPage?: number;
-    } | null;
-    const raw = Array.isArray(payload?.content) ? payload!.content! : [];
-    for (const row of raw) {
-      const userId = row.userId != null ? String(row.userId).trim() : "";
-      if (!userId) continue;
-      const nameRaw = row.name != null ? String(row.name).trim() : "";
-      byId.set(userId, {
-        userId,
-        name: nameRaw || userId,
-        idCard: idCardFromExtra(row.extra),
-        face: false,
-        passcode: false,
-      });
-    }
-    const reported = Number(payload?.totalPage);
-    totalPage = Number.isFinite(reported) && reported > 0 ? reported : page + 1;
-    if (raw.length === 0) break;
-    page += 1;
-  }
-
-  try {
-    let kPage = 0;
-    let kTotal = 1;
-    while (kPage < kTotal && kPage < 40) {
-      const envelope = await authedPost("/getKey", { page: kPage, size: pageSize });
-      const payload = envelope.data as {
-        content?: { userId?: string; type?: string | number }[];
-        totalPage?: number;
-      } | null;
-      const raw = Array.isArray(payload?.content) ? payload!.content! : [];
-      for (const key of raw) {
-        const userId = key.userId != null ? String(key.userId).trim() : "";
-        if (!userId) continue;
-        const user =
-          byId.get(userId) ??
-          ({
-            userId,
-            name: userId,
-            idCard: "",
-            face: false,
-            passcode: false,
-          } satisfies DeviceUser);
-        const type = String(key.type ?? "");
-        if (type === "300") user.face = true;
-        if (type === "400") user.passcode = true;
-        byId.set(userId, user);
-      }
-      const reported = Number(payload?.totalPage);
-      kTotal = Number.isFinite(reported) && reported > 0 ? reported : kPage + 1;
-      if (raw.length === 0) break;
-      kPage += 1;
-    }
-  } catch {
-    // Users are still useful without voucher flags.
-  }
-
-  return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export async function getDeviceUser(userId: string): Promise<DeviceUser | null> {

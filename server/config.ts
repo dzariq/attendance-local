@@ -18,13 +18,6 @@ export const config = {
   devicePassword: process.env.DEVICE_PASSWORD?.trim() || "",
   mqttPort: Number(process.env.MQTT_PORT) || 1884,
   httpPort: Number(process.env.HTTP_PORT) || 8790,
-  supabaseUrl: (process.env.SUPABASE_URL?.trim() || "").replace(/\/$/, ""),
-  supabaseServiceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() || "",
-  supabaseAnonKey:
-    process.env.SUPABASE_ANON_KEY?.trim() ||
-    process.env.SUPABASE_PUBLISHABLE_KEY?.trim() ||
-    "",
-  databaseUrl: process.env.DATABASE_URL?.trim() || "",
 };
 
 export function detectLanIp(): string {
