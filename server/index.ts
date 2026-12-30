@@ -25,6 +25,7 @@ import {
 import {
   getPunchLogEntry,
   listPunchLog,
+  monthlyCheckIns,
   loadPunchLog,
   savePunchLogEntry,
   type PunchLogEntry,
@@ -179,6 +180,15 @@ app.get("/attendance", (_req, res) => {
 
 app.get("/api/punch-log", (_req, res) => {
   res.json({ ok: true, ...listPunchLog() });
+});
+
+app.get("/api/check-ins", (req, res) => {
+  const month = String(req.query.month || "");
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+    res.status(400).json({ ok: false, error: "Choose a month" });
+    return;
+  }
+  res.json({ ok: true, month, days: monthlyCheckIns(month) });
 });
 
 app.get("/users", (_req, res) => {

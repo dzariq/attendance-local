@@ -79,3 +79,57 @@ export function savePunchLogEntry(entry: PunchLogEntry) {
     throw err;
   }
 }
+
+export type DayCheckIn = {
+  userId: string;
+  name: string;
+  idCard: string;
+  firstAt: string;
+};
+
+const dayFormat = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Kuala_Lumpur",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+export function malaysiaDay(iso: string): string {
+  return dayFormat.format(new Date(iso));
+}
+
+/**
+ * First check-in of each person on each day of a month (YYYY-MM, Malaysia time).
+ * Later punches that day are ignored. Name and Id number come from the person's
+ * latest punch that day, so renamed or deleted users still show.
+ * A punch whose device-user lookup failed still counts as a check-in.
+ */
+export function monthlyCheckIns(month: string): Record<string, DayCheckIn[]> {
+  const inMonth = [...entries.values()]
+    .filter((entry) => entry.outcome !== "pending")
+    .filter((entry) => malaysiaDay(entry.recognizedAt).startsWith(`${month}-`))
+    .sort((a, b) => a.recognizedAt.localeCompare(b.recognizedAt));
+  const days: Record<string, Map<string, DayCheckIn>> = {};
+  for (const entry of inMonth) {
+    const day = malaysiaDay(entry.recognizedAt);
+    const people = (days[day] ||= new Map());
+    const existing = people.get(entry.userId);
+    if (existing) {
+      existing.name = entry.name || existing.name;
+      existing.idCard = entry.idCard || existing.idCard;
+    } else {
+      people.set(entry.userId, {
+        userId: entry.userId,
+        name: entry.name || entry.userId,
+        idCard: entry.idCard || "",
+        firstAt: entry.recognizedAt,
+      });
+    }
+  }
+  return Object.fromEntries(
+    Object.entries(days).map(([day, people]) => [
+      day,
+      [...people.values()].sort((a, b) => a.firstAt.localeCompare(b.firstAt)),
+    ]),
+  );
+}

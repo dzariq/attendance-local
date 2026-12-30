@@ -21,12 +21,28 @@
       .warn { color: #92400e; }
       .muted { color: #57534e; font-size: 0.85rem; margin-top: 4px; }
       .log-wrap { overflow-x: auto; }
+      .month-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 12px; }
+      .month-bar button { background: white; color: #1c1917; border: 1px solid #d6d3d1; border-radius: 8px; padding: 6px 10px; cursor: pointer; font: inherit; }
+      .month-bar strong { min-width: 10rem; text-align: center; }
+      .calendar-wrap { overflow-x: auto; }
+      .calendar { display: grid; grid-template-columns: repeat(7, minmax(7.5rem, 1fr)); gap: 4px; min-width: 56rem; }
+      .calendar .dow { font-size: 0.8rem; color: #57534e; padding: 4px 6px; }
+      .day { border: 1px solid #e7e5e4; border-radius: 8px; padding: 6px; min-height: 6.5rem; background: #fafaf9; cursor: pointer; text-align: left; font: inherit; color: inherit; }
+      .day.blank { border: 0; background: transparent; cursor: default; min-height: 0; }
+      .day.today { border-color: #1c1917; }
+      .day.selected { background: #fef3c7; }
+      .day .num { display: flex; justify-content: space-between; font-size: 0.85rem; font-weight: 600; }
+      .day .count { font-weight: 500; color: #166534; }
+      .day ul { list-style: none; margin: 4px 0 0; padding: 0; font-size: 0.78rem; }
+      .day li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .day li .t { color: #57534e; }
+      #day-detail { margin-top: 14px; }
     </style>
   </head>
   <body>
     <main>
       <h1>Attendance</h1>
-      <p>Every granted VF105 punch, saved on this computer. Times are in Malaysia time. This view is read-only and refreshes every 2 seconds.</p>
+      <p>Every granted VF105 punch, saved on this computer, and a monthly calendar of who checked in each day. Only the first check-in of the day counts. Times are in Malaysia time. This view is read-only and refreshes every 2 seconds.</p>
       <nav>
         <a href="/">Gateway</a>
         <a class="current" href="/attendance">Attendance</a>
@@ -44,6 +60,20 @@
             <tbody id="log-rows"></tbody>
           </table>
         </div>
+      </div>
+      <div class="card">
+        <h2 style="font-size: 1.1rem; margin: 0;">Check-in calendar</h2>
+        <div class="month-bar">
+          <button type="button" id="prev-month" aria-label="Previous month">‹</button>
+          <strong id="month-label"></strong>
+          <button type="button" id="next-month" aria-label="Next month">›</button>
+          <button type="button" id="this-month">This month</button>
+          <span id="month-summary" class="muted"></span>
+        </div>
+        <div class="calendar-wrap">
+          <div class="calendar" id="calendar"></div>
+        </div>
+        <div id="day-detail"></div>
       </div>
     </main>
     <script>
@@ -122,9 +152,99 @@
         }
       }
 
+      const calendar = document.getElementById("calendar");
+      const monthLabel = document.getElementById("month-label");
+      const monthSummary = document.getElementById("month-summary");
+      const dayDetail = document.getElementById("day-detail");
+      const todayKey = () => dateTimeFormat.format(new Date()).slice(0, 10);
+      let month = todayKey().slice(0, 7);
+      let selectedDay = todayKey();
+      let days = {};
+      let calendarRendered = "";
+      let calendarInFlight = false;
+
+      function shiftMonth(delta) {
+        const [y, m] = month.split("-").map(Number);
+        const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+        month = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+        selectedDay = month === todayKey().slice(0, 7) ? todayKey() : `${month}-01`;
+        loadCalendar();
+      }
+
+      function renderCalendar() {
+        const [y, m] = month.split("-").map(Number);
+        monthLabel.textContent = new Date(Date.UTC(y, m - 1, 1)).toLocaleString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+        const firstWeekday = (new Date(Date.UTC(y, m - 1, 1)).getUTCDay() + 6) % 7;
+        const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+        const today = todayKey();
+        let html = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => `<div class="dow">${d}</div>`).join("");
+        for (let i = 0; i < firstWeekday; i++) html += `<div class="day blank"></div>`;
+        let monthPeople = 0;
+        let activeDays = 0;
+        for (let d = 1; d <= daysInMonth; d++) {
+          const key = `${month}-${String(d).padStart(2, "0")}`;
+          const people = days[key] || [];
+          if (people.length) { activeDays++; monthPeople += people.length; }
+          const classes = ["day", key === today ? "today" : "", key === selectedDay ? "selected" : ""].filter(Boolean).join(" ");
+          html += `<button type="button" class="${classes}" data-day="${key}">
+            <span class="num"><span>${d}</span>${people.length ? `<span class="count">${people.length} checked in</span>` : ""}</span>
+            <ul>${people.slice(0, 4).map((p) => `<li><span class="t">${escapeHtml(timeFormat.format(new Date(p.firstAt)).slice(0, 5))}</span> ${escapeHtml(p.name || p.userId)}</li>`).join("")}${people.length > 4 ? `<li class="t">+${people.length - 4} more</li>` : ""}</ul>
+          </button>`;
+        }
+        monthSummary.textContent = `${monthPeople} check-ins across ${activeDays} ${activeDays === 1 ? "day" : "days"}`;
+        const detail = days[selectedDay] || [];
+        const detailHtml = `<strong>${escapeHtml(selectedDay)}</strong> · ${detail.length} checked in` + (detail.length
+          ? `<table><thead><tr><th>Name</th><th>Id number</th><th>First check-in (MYT)</th><th>Device user id</th></tr></thead><tbody>${detail.map((p) => `<tr><td>${escapeHtml(p.name || p.userId)}</td><td>${escapeHtml(p.idCard || "—")}</td><td>${escapeHtml(timeFormat.format(new Date(p.firstAt)))}</td><td>${escapeHtml(p.userId)}</td></tr>`).join("")}</tbody></table>`
+          : `<div class="muted">No check-ins on this day.</div>`);
+        if (html + detailHtml !== calendarRendered) {
+          calendarRendered = html + detailHtml;
+          calendar.innerHTML = html;
+          dayDetail.innerHTML = detailHtml;
+        }
+      }
+
+      async function loadCalendar() {
+        if (calendarInFlight) return;
+        calendarInFlight = true;
+        const requested = month;
+        try {
+          const res = await fetch(`/api/check-ins?month=${encodeURIComponent(requested)}`);
+          const data = await res.json();
+          if (!data.ok) throw new Error(data.error || "Could not load check-ins");
+          if (requested !== month) return;
+          days = data.days || {};
+          monthSummary.className = "muted";
+          renderCalendar();
+        } catch {
+          monthSummary.className = "bad";
+          monthSummary.textContent = "Could not load check-ins";
+        } finally {
+          calendarInFlight = false;
+          if (requested !== month) loadCalendar();
+        }
+      }
+
+      calendar.addEventListener("click", (event) => {
+        const cell = event.target.closest("button[data-day]");
+        if (!cell) return;
+        selectedDay = cell.getAttribute("data-day");
+        renderCalendar();
+      });
+      document.getElementById("prev-month").addEventListener("click", () => shiftMonth(-1));
+      document.getElementById("next-month").addEventListener("click", () => shiftMonth(1));
+      document.getElementById("this-month").addEventListener("click", () => {
+        month = todayKey().slice(0, 7);
+        selectedDay = todayKey();
+        loadCalendar();
+      });
+
       loadLog();
+      loadCalendar();
       setInterval(() => {
-        if (!document.hidden) loadLog();
+        if (!document.hidden) {
+          loadLog();
+          loadCalendar();
+        }
       }, 2000);
     </script>
   </body>
