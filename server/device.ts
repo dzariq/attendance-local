@@ -128,6 +128,22 @@ async function authedPost(path: string, data: unknown): Promise<Envelope> {
   return envelope;
 }
 
+/** Like authedPost, but returns the envelope so callers can read per-item errors. */
+async function authedWrite(path: string, data: unknown): Promise<Envelope> {
+  const send = async (force: boolean) => {
+    const token = await login(force);
+    const res = await rawFetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: token },
+      body: JSON.stringify({ data }),
+      timeoutMs: 20_000,
+    });
+    return parseEnvelope(res);
+  };
+  const envelope = await send(false);
+  return envelope.code === 401 ? send(true) : envelope;
+}
+
 export async function pingDevice(): Promise<{ sn: string; model: string }> {
   try {
     const cfg = await authedPost("/getConfig", "sys");
@@ -348,4 +364,97 @@ export async function listDeviceUsers(): Promise<EnrolledDeviceUser[]> {
     })
     .filter((user) => user.userId)
     .sort((a, b) => a.name.localeCompare(b.name) || a.userId.localeCompare(b.userId));
+}
+
+type PersonRecord = {
+  userId: string;
+  name: string;
+  extra: Record<string, unknown>;
+  permissionIds: string[];
+};
+
+function extraObject(extra: unknown): Record<string, unknown> {
+  if (extra && typeof extra === "object") return { ...(extra as Record<string, unknown>) };
+  if (typeof extra === "string" && extra.trim()) {
+    try {
+      const parsed = JSON.parse(extra) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return { ...(parsed as Record<string, unknown>) };
+      }
+    } catch {
+      // Treat unreadable extra as empty.
+    }
+  }
+  return {};
+}
+
+async function readPerson(userId: string): Promise<PersonRecord | null> {
+  const envelope = await authedPost("/getUser", { page: 0, size: 10, userId });
+  const content = (envelope.data as { content?: Record<string, unknown>[] } | null)?.content;
+  const row = Array.isArray(content)
+    ? content.find((item) => String(item.userId || "").trim() === userId)
+    : null;
+  if (!row) return null;
+  const permissions = row.permissionIds;
+  return {
+    userId,
+    name: row.name != null ? String(row.name) : "",
+    extra: extraObject(row.extra),
+    permissionIds: Array.isArray(permissions)
+      ? permissions.map(String)
+      : String(permissions ?? "").split(",").map((id) => id.trim()).filter(Boolean),
+  };
+}
+
+function deviceWriteError(path: string, envelope: Envelope): Error {
+  const detail = Array.isArray(envelope.data)
+    ? envelope.data.map((item: { errmsg?: string }) => item?.errmsg).filter(Boolean).join("; ")
+    : "";
+  return new Error(detail || envelope.message || `Device ${path} returned code ${envelope.code}`);
+}
+
+async function readEnrolledUser(userId: string): Promise<EnrolledDeviceUser | null> {
+  const users = await listDeviceUsers();
+  return users.find((user) => user.userId === userId) || null;
+}
+
+/**
+ * Change a user's name and Id number. The device rewrites the whole record, so the
+ * current permissions and other extra fields are sent back unchanged. Credentials are untouched.
+ */
+export async function updateDeviceUser(
+  userId: string,
+  name: string,
+  idCard: string,
+): Promise<{ before: EnrolledDeviceUser; after: EnrolledDeviceUser }> {
+  const person = await readPerson(userId);
+  const before = person ? await readEnrolledUser(userId) : null;
+  if (!person || !before) throw new Error(`User ${userId} is not on the device`);
+  const extra = { ...person.extra };
+  if (idCard) extra.idCard = idCard;
+  else delete extra.idCard;
+  const envelope = await authedWrite("/modifyUser", [
+    { userId, name, extra, permissionIds: person.permissionIds },
+  ]);
+  if (envelope.code !== 200) throw deviceWriteError("/modifyUser", envelope);
+  const after = await readEnrolledUser(userId);
+  if (!after) throw new Error(`User ${userId} disappeared after the update`);
+  if (after.name !== name || after.idCard !== idCard) {
+    throw new Error(`The device did not keep the new name and Id number for ${userId}`);
+  }
+  const keyIds = (user: EnrolledDeviceUser) => user.enrollments.map((item) => item.keyId).sort().join(",");
+  if (keyIds(before) !== keyIds(after)) {
+    throw new Error(`Enrolled credentials for ${userId} changed during the update`);
+  }
+  return { before, after };
+}
+
+/** Delete a user and their credentials from the device, then confirm they are gone. */
+export async function deleteDeviceUser(userId: string): Promise<EnrolledDeviceUser> {
+  const before = await readEnrolledUser(userId);
+  if (!before) throw new Error(`User ${userId} is not on the device`);
+  const envelope = await authedWrite("/delUser", [userId]);
+  if (envelope.code !== 200) throw deviceWriteError("/delUser", envelope);
+  if (await readPerson(userId)) throw new Error(`User ${userId} is still on the device after delete`);
+  return before;
 }

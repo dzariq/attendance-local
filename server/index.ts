@@ -11,7 +11,9 @@ import {
 } from "./device-address.js";
 import {
   getDeviceUser,
+  deleteDeviceUser,
   listDeviceUsers,
+  updateDeviceUser,
   pingDevice,
   pointDeviceMqtt,
   pullStoredPunches,
@@ -193,6 +195,54 @@ app.get("/api/device-users", async (_req, res) => {
     deviceOk = false;
     deviceError = (err as Error).message;
     res.status(502).json({ ok: false, error: deviceError });
+  }
+});
+
+function readUserId(body: unknown): string {
+  const userId = String((body as { userId?: unknown } | null)?.userId ?? "").trim();
+  if (!userId) throw new Error("Missing user id");
+  return userId;
+}
+
+app.post("/api/device-users/update", async (req, res) => {
+  let userId: string;
+  const name = String(req.body?.name ?? "").trim();
+  const idCard = String(req.body?.idCard ?? "").trim();
+  try {
+    userId = readUserId(req.body);
+  } catch (err) {
+    res.status(400).json({ ok: false, error: (err as Error).message });
+    return;
+  }
+  if (!name) {
+    res.status(400).json({ ok: false, error: "Name cannot be empty" });
+    return;
+  }
+  try {
+    const result = await updateDeviceUser(userId, name, idCard);
+    note("users", `updated ${userId} on the device: ${result.after.name}${idCard ? ` (${idCard})` : ""}`);
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    note("users", `update ${userId} failed: ${(err as Error).message}`);
+    res.status(502).json({ ok: false, error: (err as Error).message });
+  }
+});
+
+app.post("/api/device-users/delete", async (req, res) => {
+  let userId: string;
+  try {
+    userId = readUserId(req.body);
+  } catch (err) {
+    res.status(400).json({ ok: false, error: (err as Error).message });
+    return;
+  }
+  try {
+    const deleted = await deleteDeviceUser(userId);
+    note("users", `deleted ${deleted.name} (${userId}) from the device`);
+    res.json({ ok: true, deleted });
+  } catch (err) {
+    note("users", `delete ${userId} failed: ${(err as Error).message}`);
+    res.status(502).json({ ok: false, error: (err as Error).message });
   }
 });
 

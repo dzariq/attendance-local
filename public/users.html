@@ -26,12 +26,24 @@
       .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
       .notice { background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 12px 14px; margin-top: 12px; color: #991b1b; }
       .notice[hidden] { display: none; }
+      .notice.good { background: #f0fdf4; border-color: #bbf7d0; color: #166534; }
+      td.actions { white-space: nowrap; }
+      td.actions button { padding: 5px 10px; font-size: 0.85rem; margin-right: 6px; }
+      td.actions button.delete { background: #991b1b; }
+      dialog { border: 0; border-radius: 12px; padding: 20px 22px; width: min(420px, calc(100vw - 32px)); box-shadow: 0 10px 30px rgb(0 0 0 / 20%); }
+      dialog::backdrop { background: rgb(0 0 0 / 35%); }
+      dialog h2 { margin: 0 0 12px; font-size: 1.1rem; }
+      dialog label { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; font-size: 0.9rem; }
+      dialog input { font: inherit; padding: 7px 8px; border-radius: 8px; border: 1px solid #d6d3d1; }
+      dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+      dialog button.secondary { background: white; color: #1c1917; border: 1px solid #d6d3d1; }
+      dialog .error { color: #991b1b; min-height: 1.2em; font-size: 0.9rem; }
     </style>
   </head>
   <body>
     <main>
       <h1>Users</h1>
-      <p>Every user stored on the VF105, with the Id number and the credentials enrolled for that user. This page is read-only. Face photos and passcodes stay on the device.</p>
+      <p>Every user stored on the VF105, with the Id number and the credentials enrolled for that user. Edit changes the name and Id number and keeps the enrolled credentials. Delete removes the user and their credentials from the device. Face photos and passcodes stay on the device.</p>
       <nav>
         <a href="/">Gateway</a>
         <a href="/attendance">Attendance</a>
@@ -48,12 +60,29 @@
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>Device user id</th><th>Name</th><th>Id number</th><th>Enrolled</th></tr>
+              <tr><th>Device user id</th><th>Name</th><th>Id number</th><th>Enrolled</th><th>Actions</th></tr>
             </thead>
             <tbody id="user-rows"></tbody>
           </table>
         </div>
       </div>
+      <dialog id="edit-dialog">
+        <form id="edit-form" method="dialog">
+          <h2>Edit user</h2>
+          <p class="muted" id="edit-user-id"></p>
+          <label for="edit-name">Name
+            <input id="edit-name" required autocomplete="off" />
+          </label>
+          <label for="edit-id-card">Id number
+            <input id="edit-id-card" autocomplete="off" />
+          </label>
+          <div class="error" id="edit-error"></div>
+          <div class="buttons">
+            <button class="secondary" type="button" id="edit-cancel">Cancel</button>
+            <button type="submit" id="edit-save">Save to device</button>
+          </div>
+        </form>
+      </dialog>
     </main>
     <script>
       const refreshButton = document.getElementById("refresh");
@@ -103,9 +132,13 @@
                 <td>${escapeHtml(user.name || "—")}</td>
                 <td>${escapeHtml(user.idCard || "—")}</td>
                 <td>${enrolled}</td>
+                <td class="actions">
+                  <button type="button" data-edit="${escapeHtml(user.userId)}">Edit</button>
+                  <button type="button" class="delete" data-delete="${escapeHtml(user.userId)}">Delete</button>
+                </td>
               </tr>`;
             }).join("")
-          : `<tr><td colspan="4">No users on the device.</td></tr>`;
+          : `<tr><td colspan="5">No users on the device.</td></tr>`;
       }
 
       async function load() {
@@ -125,9 +158,9 @@
             if (!loadedOnce) body.innerHTML = "";
             return;
           }
-          notice.hidden = true;
+          if (!notice.classList.contains("good")) notice.hidden = true;
           loadedOnce = true;
-          const users = data.users || [];
+          users = data.users || [];
           const withFace = users.filter((user) => (user.enrollments || []).some((item) => item.kind === "face")).length;
           summary.textContent = `${users.length} users · ${withFace} with a face · ${data.deviceUrl}`;
           renderUsers(users);
@@ -141,6 +174,116 @@
           refreshButton.disabled = false;
         }
       }
+
+      let users = [];
+      const editDialog = document.getElementById("edit-dialog");
+      const editForm = document.getElementById("edit-form");
+      const editName = document.getElementById("edit-name");
+      const editIdCard = document.getElementById("edit-id-card");
+      const editError = document.getElementById("edit-error");
+      const editSave = document.getElementById("edit-save");
+      let editingUserId = "";
+
+      function showNotice(message, good = false) {
+        notice.hidden = !message;
+        notice.className = good ? "notice good" : "notice";
+        notice.textContent = message || "";
+      }
+
+      async function post(path, payload) {
+        const res = await fetch(path, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        return res.json();
+      }
+
+      function describeEnrollments(user) {
+        const items = user?.enrollments || [];
+        return items.length ? items.map(describeEnrollment).join(", ") : "nothing enrolled";
+      }
+
+      body.addEventListener("click", async (event) => {
+        const button = event.target.closest("button[data-edit], button[data-delete]");
+        if (!button) return;
+        const userId = button.getAttribute("data-edit") || button.getAttribute("data-delete");
+        const user = users.find((item) => item.userId === userId);
+        if (!user) return;
+        if (button.hasAttribute("data-edit")) {
+          editingUserId = userId;
+          document.getElementById("edit-user-id").textContent = `Device user id ${userId}. Enrolled: ${describeEnrollments(user)}.`;
+          editName.value = user.name || "";
+          editIdCard.value = user.idCard || "";
+          editError.textContent = "";
+          editDialog.showModal();
+          editName.focus();
+          return;
+        }
+        const enrolled = describeEnrollments(user);
+        const question = `Delete ${user.name || userId} (device user id ${userId}) from the device?\n\nThis also removes their enrolled credentials: ${enrolled}. This cannot be undone.`;
+        if (!window.confirm(question)) return;
+        button.disabled = true;
+        showNotice("");
+        let deleted = false;
+        try {
+          const result = await post("/api/device-users/delete", { userId });
+          if (!result.ok) {
+            await load();
+            return showNotice(result.error || "Delete failed");
+          }
+          deleted = true;
+          await load();
+          const stillThere = users.some((item) => item.userId === userId);
+          showNotice(
+            stillThere
+              ? `${user.name || userId} still appears on the device after the delete.`
+              : `Deleted ${user.name || userId}. The list was reloaded from the device and the user is gone.`,
+            !stillThere,
+          );
+        } catch {
+          showNotice(deleted
+            ? "Deleted on the device, but the list could not be reloaded. Click Refresh."
+            : "Could not reach the gateway.");
+        }
+      });
+
+      document.getElementById("edit-cancel").addEventListener("click", () => editDialog.close());
+
+      editForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (!editForm.reportValidity()) return;
+        const userId = editingUserId;
+        const before = users.find((item) => item.userId === userId);
+        editSave.disabled = true;
+        editError.textContent = "";
+        try {
+          const result = await post("/api/device-users/update", {
+            userId,
+            name: editName.value.trim(),
+            idCard: editIdCard.value.trim(),
+          });
+          if (!result.ok) {
+            editError.textContent = result.error || "Update failed";
+            return;
+          }
+          editDialog.close();
+          showNotice("");
+          await load();
+          const after = users.find((item) => item.userId === userId);
+          const kept = before && after && describeEnrollments(before) === describeEnrollments(after);
+          showNotice(
+            after
+              ? `Saved ${after.name}${after.idCard ? ` (${after.idCard})` : ""}. The list was reloaded from the device. Enrolled credentials ${kept ? "are unchanged" : "changed"}: ${describeEnrollments(after)}.`
+              : "The user was not found on the device after the update.",
+            Boolean(after && kept),
+          );
+        } catch {
+          editError.textContent = "Could not reach the gateway.";
+        } finally {
+          editSave.disabled = false;
+        }
+      });
 
       refreshButton.addEventListener("click", load);
       load();
