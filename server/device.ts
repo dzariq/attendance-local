@@ -44,7 +44,7 @@ type Envelope = {
   data?: unknown;
 };
 
-let cachedToken: { token: string; expiresAt: number } | null = null;
+let cachedToken: { token: string; expiresAt: number; base: string } | null = null;
 
 function baseUrl(): string {
   return `http://${config.deviceIp}:${config.devicePort}`;
@@ -81,7 +81,8 @@ async function parseEnvelope(res: Response): Promise<Envelope> {
 }
 
 async function login(force = false): Promise<string> {
-  if (!force && cachedToken && cachedToken.expiresAt > Date.now() + 60_000) {
+  const base = baseUrl();
+  if (!force && cachedToken && cachedToken.base === base && cachedToken.expiresAt > Date.now() + 60_000) {
     return cachedToken.token;
   }
   const res = await rawFetch("/login", {
@@ -101,7 +102,7 @@ async function login(force = false): Promise<string> {
     (envelope.data as { accessToken?: string } | null)?.accessToken || "",
   );
   if (!token) throw new Error("Login succeeded but no accessToken returned");
-  cachedToken = { token, expiresAt: Date.now() + 20 * 60 * 60 * 1000 };
+  cachedToken = { token, expiresAt: Date.now() + 20 * 60 * 60 * 1000, base };
   return token;
 }
 
@@ -153,6 +154,50 @@ export async function pingDevice(): Promise<{ sn: string; model: string }> {
     const data = (envelope.data || {}) as Record<string, unknown>;
     return { sn: "", model: String(data.model || "") };
   }
+}
+
+/** Check a candidate address without changing the saved one. */
+export async function testDeviceAddress(
+  ip: string,
+  port: number,
+): Promise<{ sn: string; model: string }> {
+  const base = `http://${ip}:${port}`;
+  const post = async (path: string, body: unknown, token?: string): Promise<Envelope> => {
+    let res: Response;
+    try {
+      res = await fetch(`${base}${path}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: token } : {}),
+        },
+        body: JSON.stringify(body),
+        redirect: "error",
+        signal: AbortSignal.timeout(6_000),
+      });
+    } catch (err) {
+      const timedOut = (err as Error)?.name === "TimeoutError";
+      throw new Error(timedOut ? `Device timed out at ${base}` : `Device unreachable at ${base}`);
+    }
+    try {
+      return await parseEnvelope(res);
+    } catch {
+      throw new Error(`No VF105 API found at ${base}`);
+    }
+  };
+
+  const publicConfig = await post("/getPublicConfig", {});
+  const publicModel = String((publicConfig.data as { model?: unknown } | null)?.model || "");
+  if (publicConfig.code !== 200 || !publicModel) {
+    throw new Error(`No VF105 API found at ${base}`);
+  }
+  const auth = await post("/login", { userPassword: config.devicePassword });
+  const token = String((auth.data as { accessToken?: string } | null)?.accessToken || "");
+  if (auth.code !== 200 || !token) throw new Error(`Device login rejected for ${base}`);
+  const cfg = await post("/getConfig", { data: "sys" }, token);
+  const data = (cfg.data || {}) as Record<string, unknown>;
+  const sys = (data.sys as Record<string, unknown> | undefined) || data;
+  return { sn: String(sys.sn || ""), model: String(sys.model || publicModel) };
 }
 
 export async function readMqttAddr(): Promise<string> {

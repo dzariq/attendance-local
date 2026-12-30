@@ -8,6 +8,13 @@ import {
   saveCampus,
 } from "./assignment.js";
 import {
+  getDeviceAddress,
+  loadDeviceAddress,
+  parseDeviceAddress,
+  saveDeviceAddress,
+  type DeviceAddress,
+} from "./device-address.js";
+import {
   deviceMatchKeys,
   ensureDeviceUser,
   getDeviceUser,
@@ -16,6 +23,7 @@ import {
   pullUsers,
   punchesFromMqtt,
   readMqttAddr,
+  testDeviceAddress,
 } from "./device.js";
 import { startMqttBroker } from "./mqtt.js";
 import {
@@ -139,6 +147,49 @@ app.get("/classes", (_req, res) => {
 });
 app.get("/students", (_req, res) => {
   res.sendFile(path.join(__dirname, "..", "public", "students.html"));
+});
+
+app.get("/device", (_req, res) => {
+  res.sendFile(path.join(__dirname, "..", "public", "device.html"));
+});
+
+app.get("/api/device-address", (_req, res) => {
+  res.json({ ok: true, address: getDeviceAddress(), deviceOk, deviceError });
+});
+
+function readAddressBody(body: unknown, res: express.Response): DeviceAddress | null {
+  try {
+    return parseDeviceAddress((body || {}) as Record<string, unknown>);
+  } catch (err) {
+    res.status(400).json({ ok: false, error: (err as Error).message });
+    return null;
+  }
+}
+
+app.post("/api/device-address/test", async (req, res) => {
+  const address = readAddressBody(req.body, res);
+  if (!address) return;
+  try {
+    const device = await testDeviceAddress(address.ip, address.port);
+    res.json({ ok: true, address, ...device });
+  } catch (err) {
+    res.status(502).json({ ok: false, error: (err as Error).message });
+  }
+});
+
+app.post("/api/device-address", async (req, res) => {
+  const address = readAddressBody(req.body, res);
+  if (!address) return;
+  const saved = saveDeviceAddress(address);
+  deviceMqtt = "";
+  note("device", `device address saved as ${saved.ip}:${saved.port}`);
+  try {
+    await refreshDevice();
+    await ensureDeviceMqtt();
+  } catch (err) {
+    note("device", (err as Error).message);
+  }
+  res.json({ ok: true, address: saved, deviceOk, deviceError });
 });
 
 app.get("/status", async (_req, res) => {
@@ -363,6 +414,7 @@ app.get("/api/students", async (_req, res) => {
 });
 
 loadAssignment();
+loadDeviceAddress();
 
 await startMqttBroker((topic, payload) => {
   void handleMqtt(topic, payload);

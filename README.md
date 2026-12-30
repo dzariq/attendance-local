@@ -10,6 +10,7 @@ Mac LAN gateway for the VF105. Students and attendance live in Supabase. This se
 6. Classes page lists Supabase `class_years` for the selected campus, with a year filter. Students page shows that campus in one table, with a year filter, then a class dropdown limited to that year, and the device match. Those filters are for viewing only.
 7. When the gateway rematches the selected campus, it writes `students.device_sync_status` as `on_device` or `missing`.
 8. Writes each matched punch to Supabase `attendance` for that student and school date.
+9. Device page sets and tests the VF105 IP and port. The saved address is used immediately and stored in `data/device-address.json`.
 
 Repo: https://github.com/dzariq/attendance-local
 
@@ -19,9 +20,9 @@ Copy `.env.example` to `.env` and fill secrets. Do not commit `.env`.
 
 | Variable | Purpose |
 |----------|---------|
-| `DEVICE_IP` | VF105 LAN address, e.g. `192.168.0.250` |
+| `DEVICE_IP` | Default VF105 LAN address until one is saved on the Device page |
 | `MQTT_PORT` | Broker port on this Mac (default `1884`) |
-| `DEVICE_PORT` | Device HTTP port (default `8080`) |
+| `DEVICE_PORT` | Default device HTTP port (default `8080`) until one is saved on the Device page |
 | `DEVICE_ID` | Local device label (default `dev_vf105_gate`) |
 | `DEVICE_PASSWORD` | VF105 web/API password |
 | `HTTP_PORT` | Local status page (default `8790`) |

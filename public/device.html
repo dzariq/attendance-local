@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Device · attendance-local</title>
+    <style>
+      :root { color-scheme: light; font-family: ui-sans-serif, system-ui, sans-serif; }
+      body { margin: 0; background: #f4f1ea; color: #1c1917; }
+      main { max-width: 920px; margin: 0 auto; padding: 32px 20px 64px; }
+      h1 { font-size: 1.6rem; margin: 0 0 8px; }
+      .card { background: white; border-radius: 12px; padding: 16px 18px; margin: 16px 0; box-shadow: 0 1px 2px rgb(0 0 0 / 6%); }
+      button { background: #1c1917; color: white; border: 0; border-radius: 8px; padding: 8px 12px; cursor: pointer; }
+      button:disabled { opacity: 0.5; }
+      code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85rem; }
+      nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
+      nav a { color: #1c1917; background: white; border-radius: 8px; padding: 8px 12px; text-decoration: none; box-shadow: 0 1px 2px rgb(0 0 0 / 6%); }
+      nav a.current { background: #1c1917; color: white; }
+      .ok { color: #166534; }
+      .bad { color: #991b1b; }
+      #campus-toggle { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+      #campus-toggle button { background: white; color: #1c1917; }
+      #campus-toggle button.current { background: #1c1917; color: white; }
+      form { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-top: 16px; }
+      label { display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; }
+      input { font: inherit; padding: 7px 8px; border-radius: 8px; border: 1px solid #d6d3d1; }
+      #port { width: 7rem; }
+      #result { margin-top: 16px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Device</h1>
+      <p>Set the VF105 address this gateway connects to. The saved address is used right away and kept after a restart.</p>
+      <nav>
+        <a href="/">Gateway</a>
+        <a href="/classes">Classes</a>
+        <a href="/students">Students</a>
+        <a class="current" href="/device">Device</a>
+      </nav>
+      <div id="campus-toggle">Campus</div>
+      <div class="card">
+        <div id="current">Loading…</div>
+        <form id="device-form">
+          <label for="ip">IP address
+            <input id="ip" name="ip" inputmode="decimal" autocomplete="off" required />
+          </label>
+          <label for="port">Port
+            <input id="port" name="port" type="number" min="1" max="65535" required />
+          </label>
+          <button id="test" type="button">Test connection</button>
+          <button id="save" type="submit">Save</button>
+        </form>
+        <div id="result" role="status"></div>
+      </div>
+    </main>
+    <script src="/campus.js"></script>
+    <script>
+      const form = document.getElementById("device-form");
+      const ipInput = document.getElementById("ip");
+      const portInput = document.getElementById("port");
+      const testButton = document.getElementById("test");
+      const saveButton = document.getElementById("save");
+      const currentEl = document.getElementById("current");
+      const resultEl = document.getElementById("result");
+
+      function escapeHtml(value) {
+        return String(value ?? "")
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;");
+      }
+
+      function showCurrent(data) {
+        const state = data.deviceOk
+          ? '<span class="ok">reachable</span>'
+          : `<span class="bad">${escapeHtml(data.deviceError || "unknown")}</span>`;
+        currentEl.innerHTML = `Current address: <code>${escapeHtml(data.address.ip)}:${escapeHtml(data.address.port)}</code> · ${state}`;
+      }
+
+      function showResult(message, ok) {
+        resultEl.className = ok === undefined ? "" : ok ? "ok" : "bad";
+        resultEl.textContent = message;
+      }
+
+      async function send(path) {
+        if (!form.reportValidity()) return null;
+        testButton.disabled = true;
+        saveButton.disabled = true;
+        showResult("Working…");
+        try {
+          const res = await fetch(path, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ ip: ipInput.value.trim(), port: Number(portInput.value) }),
+          });
+          return await res.json();
+        } catch {
+          return { ok: false, error: "Could not reach the gateway" };
+        } finally {
+          testButton.disabled = false;
+          saveButton.disabled = false;
+        }
+      }
+
+      testButton.addEventListener("click", async () => {
+        const data = await send("/api/device-address/test");
+        if (!data) return;
+        if (!data.ok) return showResult(data.error || "Connection test failed", false);
+        showResult(`Connected to ${data.address.ip}:${data.address.port} · serial ${data.sn || "unknown"} · model ${data.model || "unknown"}`, true);
+      });
+
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const data = await send("/api/device-address");
+        if (!data) return;
+        if (!data.ok) return showResult(data.error || "Save failed", false);
+        showCurrent(data);
+        const where = `${data.address.ip}:${data.address.port}`;
+        if (data.deviceOk) showResult(`Saved ${where}. The gateway is now using this address.`, true);
+        else showResult(`Saved ${where}, but the device is not reachable: ${data.deviceError}`, false);
+      });
+
+      async function load() {
+        const res = await fetch("/api/device-address");
+        const data = await res.json();
+        ipInput.value = data.address.ip;
+        portInput.value = data.address.port;
+        showCurrent(data);
+      }
+
+      mountCampusToggle();
+      load();
+    </script>
+  </body>
+</html>
