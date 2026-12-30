@@ -68,7 +68,13 @@ export function savePunchLogEntry(entry: PunchLogEntry) {
   const previous = entries.get(entry.id);
   if (previous && JSON.stringify(previous) === JSON.stringify(entry)) return;
   entries.set(entry.id, entry);
-  persist();
+  try {
+    persist();
+  } catch (err) {
+    if (previous) entries.set(entry.id, previous);
+    else entries.delete(entry.id);
+    throw err;
+  }
 }
 
 /** Map a Supabase write error to a log outcome and a readable reason. */

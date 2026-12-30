@@ -3,7 +3,7 @@
 Mac LAN gateway for the VF105. Students and attendance live in Supabase. This service:
 
 1. Talks HTTP to the VF105 on `:8080` (ping, pull users, point MQTT).
-2. Runs an MQTT broker and listens for `access_device/v2/event/access`.
+2. Runs an MQTT broker and listens for `access_device/v2/event/access`. After a punch is settled and stored in the local punch log, it replies on `access_device/v2/event/<device serial>/access_reply` so the device deletes that record. Temporary failures are not acknowledged, so the device resends them.
 3. Pulls the campus roster from Supabase (`students`, filtered by `campus_code`).
 4. Matches each student to a device user on the selected campus by `student_code` against the VF105 user id or Id number (`extra.idCard`). Display name is never the match key. `student_code` is unique per campus, so the VF105 is not assigned to a class.
 5. A campus toggle lists active Supabase campuses and applies GL or BO across every page. The selection is saved on this Mac.

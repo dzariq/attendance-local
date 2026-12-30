@@ -5,10 +5,32 @@ import { config } from "./config.js";
 export type MqttHandler = (topic: string, payload: Buffer) => void;
 
 let server: Server | null = null;
+let activeBroker: Aedes | null = null;
+
+export function publishMqtt(topic: string, payload: unknown): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (!activeBroker) {
+      reject(new Error("MQTT broker is not running"));
+      return;
+    }
+    activeBroker.publish(
+      {
+        cmd: "publish",
+        topic,
+        payload: Buffer.from(JSON.stringify(payload)),
+        qos: 1,
+        retain: false,
+        dup: false,
+      },
+      (err) => (err ? reject(err) : resolve()),
+    );
+  });
+}
 
 export async function startMqttBroker(onPublish: MqttHandler): Promise<void> {
   if (server) return;
   const broker = await Aedes.createBroker();
+  activeBroker = broker;
   broker.on("publish", (packet, client) => {
     if (!client) return;
     const topic = packet.topic || "";
