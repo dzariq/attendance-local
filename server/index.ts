@@ -29,10 +29,12 @@ import { startMqttBroker } from "./mqtt.js";
 import {
   deviceUserIdFor,
   listActiveStudents,
+  listAttendance,
   listCampuses,
   listClasses,
   pullCampusStudents,
   recordAttendancePunch,
+  schoolDate,
   supabaseConfigured,
   supabaseHealth,
   updateDeviceSyncStatuses,
@@ -147,6 +149,34 @@ app.get("/classes", (_req, res) => {
 });
 app.get("/students", (_req, res) => {
   res.sendFile(path.join(__dirname, "..", "public", "students.html"));
+});
+
+app.get("/attendance", (_req, res) => {
+  res.sendFile(path.join(__dirname, "..", "public", "attendance.html"));
+});
+
+app.get("/api/attendance", async (req, res) => {
+  const date = String(req.query.date || schoolDate(new Date().toISOString()));
+  const parsed = new Date(`${date}T00:00:00Z`);
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+    Number.isNaN(parsed.getTime()) ||
+    parsed.toISOString().slice(0, 10) !== date
+  ) {
+    res.status(400).json({ ok: false, error: "Choose a valid date" });
+    return;
+  }
+  const campusCode = getAssignment().campusCode;
+  if (!campusCode) {
+    res.status(400).json({ ok: false, error: "Select a campus first" });
+    return;
+  }
+  try {
+    const rows = await listAttendance(campusCode, date);
+    res.json({ ok: true, campusCode, date, rows });
+  } catch (err) {
+    res.status(502).json({ ok: false, error: (err as Error).message });
+  }
 });
 
 app.get("/device", (_req, res) => {

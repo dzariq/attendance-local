@@ -738,3 +738,113 @@ export async function recordAttendancePunch(
   if (config.databaseUrl) return writeAttendanceDb(student, punch, date);
   throw new Error("Set SUPABASE_URL plus SUPABASE_SERVICE_ROLE_KEY");
 }
+
+export type AttendanceEntry = {
+  id: string;
+  studentCode: string | null;
+  name: string;
+  className: string;
+  yearLevel: string;
+  date: string;
+  status: string;
+  punchAt: string | null;
+};
+
+type AttendanceRow = {
+  id: string;
+  student_name: string | null;
+  class: string | null;
+  date: string;
+  status: string;
+  remarks: string | null;
+  marked_by_name: string | null;
+  marked_at: string | Date | null;
+  student_code: string | null;
+  student_name_current: string | null;
+  year_level: string | null;
+};
+
+function punchTime(row: AttendanceRow): string | null {
+  const fromRemark = row.remarks?.match(
+    /VF105 .*?(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))/,
+  )?.[1];
+  const value = fromRemark || (row.marked_by_name === "VF105 gateway" ? row.marked_at : null);
+  if (!value) return null;
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
+function mapAttendance(row: AttendanceRow): AttendanceEntry {
+  return {
+    id: String(row.id),
+    studentCode: row.student_code ? String(row.student_code) : null,
+    name: String(row.student_name || row.student_name_current || ""),
+    className: String(row.class || ""),
+    yearLevel: String(row.year_level || ""),
+    date: String(row.date),
+    status: String(row.status),
+    punchAt: punchTime(row),
+  };
+}
+
+async function attendanceViaRest(campus: string, date: string): Promise<AttendanceRow[]> {
+  type RestRow = Omit<AttendanceRow, "student_code" | "student_name_current" | "year_level"> & {
+    students: { student_code: string | null; name: string | null; year_level: string | null } | null;
+    class_years: { year_level: string | null } | null;
+  };
+  const params = new URLSearchParams({
+    select:
+      "id,student_name,class,date,status,remarks,marked_by_name,marked_at,students(student_code,name,year_level),class_years(year_level)",
+    campus_code: `eq.${campus}`,
+    date: `eq.${date}`,
+    order: "class.asc,student_name.asc,id.asc",
+  });
+  const rows = await restPages<RestRow>("attendance", params);
+  return rows.map(({ students, class_years, ...row }) => ({
+    ...row,
+    student_code: students?.student_code ?? null,
+    student_name_current: students?.name ?? null,
+    year_level: class_years?.year_level || students?.year_level || null,
+  }));
+}
+
+async function attendanceViaDatabase(campus: string, date: string): Promise<AttendanceRow[]> {
+  const client = new pg.Client({
+    connectionString: config.databaseUrl,
+    ssl: config.databaseUrl.includes("supabase") ? { rejectUnauthorized: false } : undefined,
+  });
+  await client.connect();
+  try {
+    const result = await client.query<AttendanceRow>(
+      `SELECT a.id, a.student_name, a.class, a.date::text AS date, a.status, a.remarks,
+              a.marked_by_name, a.marked_at, s.student_code, s.name AS student_name_current,
+              COALESCE(NULLIF(cy.year_level, ''), s.year_level) AS year_level
+       FROM public.attendance a
+       LEFT JOIN public.students s ON s.id = a.student_id
+       LEFT JOIN public.class_years cy ON cy.id = a.class_year_id
+       WHERE a.campus_code = $1 AND a.date = $2
+       ORDER BY a.class, a.student_name, a.id`,
+      [campus, date],
+    );
+    return result.rows;
+  } finally {
+    await client.end();
+  }
+}
+
+/** Read one campus's attendance for a single school date. */
+export async function listAttendance(campus: string, date: string): Promise<AttendanceEntry[]> {
+  if (!campus || !date) throw new Error("campus and date are required");
+  if (config.supabaseUrl && restKey()) {
+    try {
+      const rows = await attendanceViaRest(campus, date);
+      if (rows.length > 0 || config.supabaseServiceRoleKey || !config.databaseUrl) {
+        return rows.map(mapAttendance);
+      }
+    } catch (err) {
+      if (!config.databaseUrl) throw err;
+    }
+  }
+  if (config.databaseUrl) return (await attendanceViaDatabase(campus, date)).map(mapAttendance);
+  throw new Error("Set SUPABASE_URL plus SUPABASE_SERVICE_ROLE_KEY");
+}
