@@ -20,11 +20,21 @@ import {
   getDeviceUser,
   pingDevice,
   pointDeviceMqtt,
+  pullStoredPunches,
   pullUsers,
   punchesFromMqtt,
   readMqttAddr,
   testDeviceAddress,
+  type DevicePunch,
 } from "./device.js";
+import {
+  describeWriteError,
+  getPunchLogEntry,
+  listPunchLog,
+  loadPunchLog,
+  savePunchLogEntry,
+  type PunchLogEntry,
+} from "./punch-log.js";
 import { startMqttBroker } from "./mqtt.js";
 import {
   deviceUserIdFor,
@@ -95,6 +105,87 @@ async function ensureDeviceMqtt() {
   }
 }
 
+const punchesInFlight = new Set<string>();
+
+async function handlePunch(record: DevicePunch, deviceSerial: string) {
+  const id = `${deviceSerial}:${record.id || `${record.userId}@${record.recognizedAt}`}`;
+  if (punchesInFlight.has(id)) return;
+  const previous = getPunchLogEntry(id);
+  const campus = getAssignment().campusCode;
+  if (previous?.outcome === "saved" || previous?.outcome === "blocked") return;
+  punchesInFlight.add(id);
+  let entry: PunchLogEntry = previous || {
+    id,
+    recognizedAt: record.recognizedAt,
+    userId: record.userId,
+    name: record.name || record.userId,
+    idCard: "",
+    modality: record.modality,
+    campusCode: campus,
+    outcome: "pending",
+    reason: "",
+  };
+  const log = (changes: Partial<PunchLogEntry>) => {
+    entry = { ...entry, ...changes };
+    try {
+      savePunchLogEntry(entry);
+    } catch (err) {
+      note("punch", `could not save local punch log: ${(err as Error).message}`);
+    }
+  };
+  try {
+    if (!previous) log({});
+    const deviceUser = await getDeviceUser(record.userId).catch(() => null);
+    if (deviceUser) log({ name: deviceUser.name, idCard: deviceUser.idCard });
+    const result = await recordAttendancePunch(
+      {
+        ...record,
+        matchKeys: deviceUser ? deviceMatchKeys(deviceUser) : [record.userId],
+      },
+      campus,
+    );
+    if (!result.matched) {
+      log({
+        campusCode: campus,
+        outcome: "unmatched",
+        reason: `No matching student on campus ${campus || "unset"}`,
+      });
+      note(
+        "punch",
+        `no Supabase student on campus ${campus || "unset"} for device user ${record.userId}; attendance not written`,
+      );
+      return;
+    }
+    log({
+      campusCode: campus,
+      outcome: "saved",
+      reason:
+        result.action === "unchanged"
+          ? `Already recorded as ${result.status} for ${result.date}`
+          : `${result.studentCode || record.userId} marked ${result.status} for ${result.date}`,
+    });
+    note(
+      "punch",
+      `${result.studentCode || record.userId} ${result.date} ${result.action} (${result.status})`,
+    );
+  } catch (err) {
+    const message = (err as Error).message;
+    log({ campusCode: campus, ...describeWriteError(message) });
+    note("punch", `Supabase attendance write failed: ${message}`);
+  } finally {
+    punchesInFlight.delete(id);
+  }
+}
+
+async function importStoredPunches() {
+  const ping = await pingDevice();
+  const stored = await pullStoredPunches();
+  for (const record of stored) {
+    if (getPunchLogEntry(`${ping.sn}:${record.id}`)) continue;
+    await handlePunch(record, ping.sn);
+  }
+}
+
 async function handleMqtt(topic: string, payload: Buffer) {
   if (!topic.endsWith("/access") && topic !== "access") return;
   let parsed: Record<string, unknown>;
@@ -109,31 +200,9 @@ async function handleMqtt(topic: string, payload: Buffer) {
     note("mqtt", `access event with no successful user on ${topic}`);
     return;
   }
+  const deviceSerial = String(parsed.uuid || "");
   for (const record of records) {
-    try {
-      const deviceUser = await getDeviceUser(record.userId).catch(() => null);
-      const campus = getAssignment().campusCode;
-      const result = await recordAttendancePunch(
-        {
-          ...record,
-          matchKeys: deviceUser ? deviceMatchKeys(deviceUser) : [record.userId],
-        },
-        campus,
-      );
-      if (!result.matched) {
-        note(
-          "punch",
-          `no Supabase student on campus ${campus || "unset"} for device user ${record.userId}; attendance not written`,
-        );
-        continue;
-      }
-      note(
-        "punch",
-        `${result.studentCode || record.userId} ${result.date} ${result.action} (${result.status})`,
-      );
-    } catch (err) {
-      note("punch", `Supabase attendance write failed: ${(err as Error).message}`);
-    }
+    await handlePunch(record, deviceSerial);
   }
 }
 
@@ -153,6 +222,10 @@ app.get("/students", (_req, res) => {
 
 app.get("/attendance", (_req, res) => {
   res.sendFile(path.join(__dirname, "..", "public", "attendance.html"));
+});
+
+app.get("/api/punch-log", (_req, res) => {
+  res.json({ ok: true, ...listPunchLog() });
 });
 
 app.get("/api/attendance", async (req, res) => {
@@ -445,6 +518,7 @@ app.get("/api/students", async (_req, res) => {
 
 loadAssignment();
 loadDeviceAddress();
+loadPunchLog();
 
 await startMqttBroker((topic, payload) => {
   void handleMqtt(topic, payload);
@@ -470,4 +544,7 @@ app.listen(config.httpPort, "0.0.0.0", () => {
   console.log(`attendance-local http://127.0.0.1:${config.httpPort}`);
   console.log(`MQTT for VF105: ${deviceMqttUrl()}`);
   console.log("Students and attendance: Supabase");
+  void importStoredPunches().catch((err) =>
+    note("punch", `could not read stored device punches: ${(err as Error).message}`),
+  );
 });

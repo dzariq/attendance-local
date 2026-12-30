@@ -11,7 +11,7 @@ Mac LAN gateway for the VF105. Students and attendance live in Supabase. This se
 7. When the gateway rematches the selected campus, it writes `students.device_sync_status` as `on_device` or `missing`.
 8. Writes each matched punch to Supabase `attendance` for that student and school date.
 9. Device page sets and tests the VF105 IP and port. The saved address is used immediately and stored in `data/device-address.json`.
-10. Attendance page shows a read-only, auto-refreshing view of Supabase `attendance` for the selected campus and one date, with year and class filters. Punch times are shown in Malaysia time.
+10. Attendance page shows a read-only, auto-refreshing view of Supabase `attendance` for the selected campus and one date, with year and class filters. Punch times are shown in Malaysia time. Above that table, a live device punch log lists every granted VF105 punch and whether it was saved to Supabase. The log is stored in `data/punch-log.json`, with one entry per device event.
 
 Repo: https://github.com/dzariq/attendance-local
 

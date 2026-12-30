@@ -20,6 +20,9 @@
       .ok { color: #166534; }
       .bad { color: #991b1b; }
       .muted { color: #57534e; font-size: 0.85rem; margin-top: 4px; }
+      .warn { color: #92400e; }
+      h2 { font-size: 1.1rem; margin: 0 0 8px; }
+      .log-wrap { max-height: 360px; overflow: auto; }
       #campus-toggle { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
       #campus-toggle button { background: white; color: #1c1917; }
       #campus-toggle button.current { background: #1c1917; color: white; }
@@ -30,7 +33,7 @@
   <body>
     <main>
       <h1>Attendance</h1>
-      <p>Supabase attendance for the selected campus on one date. This view is read-only and refreshes every 5 seconds.</p>
+      <p>Every granted VF105 punch, followed by Supabase attendance for the selected campus on one date. This view is read-only and refreshes automatically.</p>
       <nav>
         <a href="/">Gateway</a>
         <a href="/classes">Classes</a>
@@ -40,6 +43,19 @@
       </nav>
       <div id="campus-toggle">Campus</div>
       <div class="card">
+        <h2>Device punches</h2>
+        <div id="log-summary">Loading…</div>
+        <div class="log-wrap">
+          <table>
+            <thead>
+              <tr><th>Time (MYT)</th><th>Device user</th><th>Id number</th><th>Supabase</th></tr>
+            </thead>
+            <tbody id="log-rows"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Supabase attendance</h2>
         <div id="summary">Loading…</div>
         <div id="refreshed" class="muted"></div>
         <div class="filters">
@@ -231,6 +247,68 @@
       classFilter.addEventListener("change", renderTable);
       mountCampusToggle(onCampusChange);
       load();
+      const logSummary = document.getElementById("log-summary");
+      const logBody = document.getElementById("log-rows");
+      const dateTimeFormat = new Intl.DateTimeFormat("sv-SE", {
+        timeZone: "Asia/Kuala_Lumpur",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hourCycle: "h23",
+      });
+      const outcomes = {
+        pending: ["Checking…", ""],
+        saved: ["Saved", "ok"],
+        unmatched: ["Unmatched", "warn"],
+        blocked: ["Blocked", "bad"],
+        failed: ["Failed", "bad"],
+      };
+      let logInFlight = false;
+      let logRendered = "";
+
+      async function loadLog() {
+        if (logInFlight) return;
+        logInFlight = true;
+        try {
+          const res = await fetch("/api/punch-log");
+          const data = await res.json();
+          if (!data.ok) throw new Error(data.error || "Could not load device punches");
+          const entries = data.rows || [];
+          logSummary.className = "";
+          logSummary.textContent = data.total > entries.length
+            ? `Latest ${entries.length} of ${data.total} granted punches`
+            : `${data.total} granted punches`;
+          const html = entries.length
+            ? entries.map((entry) => {
+                const [label, tone] = outcomes[entry.outcome] || [entry.outcome, ""];
+                return `<tr>
+                  <td>${escapeHtml(dateTimeFormat.format(new Date(entry.recognizedAt)))}</td>
+                  <td>${escapeHtml(entry.name || entry.userId)}</td>
+                  <td>${escapeHtml(entry.idCard || "—")}</td>
+                  <td><span class="${tone}">${escapeHtml(label)}</span>${entry.reason ? ` · ${escapeHtml(entry.reason)}` : ""}</td>
+                </tr>`;
+              }).join("")
+            : `<tr><td colspan="4">No device punches yet.</td></tr>`;
+          if (html !== logRendered) {
+            logRendered = html;
+            logBody.innerHTML = html;
+          }
+        } catch (err) {
+          logSummary.className = "bad";
+          logSummary.textContent = "Could not load device punches";
+        } finally {
+          logInFlight = false;
+        }
+      }
+
+      loadLog();
+      setInterval(() => {
+        if (!document.hidden) loadLog();
+      }, 2000);
+
       setInterval(() => {
         if (!document.hidden && dateFilter.value) load({ background: true });
       }, REFRESH_MS);

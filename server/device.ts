@@ -33,6 +33,7 @@ export function deviceMatchKeys(user: DeviceUser): string[] {
 export type DevicePunch = {
   id?: string;
   userId: string;
+  name: string;
   recognizedAt: string;
   modality: string;
   success: boolean;
@@ -309,6 +310,20 @@ export async function getDeviceUser(userId: string): Promise<DeviceUser | null> 
   };
 }
 
+/** Granted punches the device still holds because they were never acknowledged. */
+export async function pullStoredPunches(): Promise<DevicePunch[]> {
+  const punches: DevicePunch[] = [];
+  const size = 500;
+  for (let page = 0; page < 4; page += 1) {
+    const envelope = await authedPost("/getRecord", { page, size });
+    const payload = envelope.data as { content?: Record<string, unknown>[]; totalPage?: number } | null;
+    const content = Array.isArray(payload?.content) ? payload!.content! : [];
+    punches.push(...punchesFromMqtt({ data: content }));
+    if (content.length < size || page + 1 >= Number(payload?.totalPage || 0)) break;
+  }
+  return punches;
+}
+
 export function punchesFromMqtt(payload: Record<string, unknown>): DevicePunch[] {
   const batch = Array.isArray(payload.data)
     ? (payload.data as Record<string, unknown>[])
@@ -317,8 +332,9 @@ export function punchesFromMqtt(payload: Record<string, unknown>): DevicePunch[]
       : Array.isArray(payload.records)
         ? (payload.records as Record<string, unknown>[])
         : [];
+  const serialNo = payload.serialNo != null ? String(payload.serialNo) : "";
   return batch
-    .map((record) => {
+    .map((record, index) => {
       const ts = Number(record.timeStamp ?? record.time);
       const recognizedAt = Number.isFinite(ts)
         ? new Date(String(ts).length > 12 ? ts : ts * 1000).toISOString()
@@ -332,8 +348,16 @@ export function punchesFromMqtt(payload: Record<string, unknown>): DevicePunch[]
             : String(type || "face");
       const userId = record.userId != null ? String(record.userId) : "";
       return {
-        id: record.id != null ? String(record.id) : undefined,
+        id:
+          record.id != null
+            ? String(record.id)
+            : serialNo
+              ? batch.length > 1
+                ? `${serialNo}-${index}`
+                : serialNo
+              : undefined,
         userId,
+        name: record.name != null ? String(record.name).trim() : "",
         recognizedAt,
         modality,
         success: record.result == null || Number(record.result) === 0,
