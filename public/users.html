@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Users · attendance-local</title>
+    <style>
+      :root { color-scheme: light; font-family: ui-sans-serif, system-ui, sans-serif; }
+      body { margin: 0; background: #f4f1ea; color: #1c1917; }
+      main { max-width: 920px; margin: 0 auto; padding: 32px 20px 64px; }
+      h1 { font-size: 1.6rem; margin: 0 0 8px; }
+      .card { background: white; border-radius: 12px; padding: 16px 18px; margin: 16px 0; box-shadow: 0 1px 2px rgb(0 0 0 / 6%); }
+      .table-wrap { overflow-x: auto; }
+      table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 0.95rem; }
+      th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #e7e5e4; vertical-align: top; }
+      th { font-size: 0.8rem; color: #57534e; }
+      code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85rem; }
+      nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
+      nav a { color: #1c1917; background: white; border-radius: 8px; padding: 8px 12px; text-decoration: none; box-shadow: 0 1px 2px rgb(0 0 0 / 6%); }
+      nav a.current { background: #1c1917; color: white; }
+      button { background: #1c1917; color: white; border: 0; border-radius: 8px; padding: 8px 12px; cursor: pointer; }
+      button:disabled { opacity: 0.5; }
+      .ok { color: #166534; }
+      .bad { color: #991b1b; }
+      .muted { color: #57534e; font-size: 0.85rem; margin-top: 4px; }
+      .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+      .notice { background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 12px 14px; margin-top: 12px; color: #991b1b; }
+      .notice[hidden] { display: none; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Users</h1>
+      <p>Every user stored on the VF105, with the Id number and the credentials enrolled for that user. This page is read-only. Face photos and passcodes stay on the device.</p>
+      <nav>
+        <a href="/">Gateway</a>
+        <a href="/attendance">Attendance</a>
+        <a class="current" href="/users">Users</a>
+        <a href="/device">Device</a>
+      </nav>
+      <div class="card">
+        <div class="toolbar">
+          <button id="refresh" type="button">Refresh</button>
+          <span id="summary">Loading…</span>
+        </div>
+        <div id="refreshed" class="muted"></div>
+        <div id="notice" class="notice" role="alert" hidden></div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Device user id</th><th>Name</th><th>Id number</th><th>Enrolled</th></tr>
+            </thead>
+            <tbody id="user-rows"></tbody>
+          </table>
+        </div>
+      </div>
+    </main>
+    <script>
+      const refreshButton = document.getElementById("refresh");
+      const summary = document.getElementById("summary");
+      const refreshed = document.getElementById("refreshed");
+      const notice = document.getElementById("notice");
+      const body = document.getElementById("user-rows");
+      const timeFormat = new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Kuala_Lumpur",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hourCycle: "h23",
+      });
+      const kindOrder = ["face", "fingerprint", "card", "passcode", "other"];
+      let loadedOnce = false;
+
+      function escapeHtml(value) {
+        return String(value ?? "")
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;");
+      }
+
+      function describeEnrollment(item) {
+        switch (item.kind) {
+          case "face": return "Face";
+          case "fingerprint": return item.value ? `Fingerprint (slot ${item.value})` : "Fingerprint";
+          case "card": return item.value ? `Card ${item.value}` : "Card";
+          case "passcode": return "Passcode";
+          default: return item.value || "Other";
+        }
+      }
+
+      function renderUsers(users) {
+        body.innerHTML = users.length
+          ? users.map((user) => {
+              const items = [...(user.enrollments || [])].sort(
+                (a, b) => kindOrder.indexOf(a.kind) - kindOrder.indexOf(b.kind),
+              );
+              const enrolled = items.length
+                ? `<span class="ok">${items.map((item) => escapeHtml(describeEnrollment(item))).join(", ")}</span>`
+                : `<span class="muted">Nothing enrolled</span>`;
+              return `<tr>
+                <td><code>${escapeHtml(user.userId)}</code></td>
+                <td>${escapeHtml(user.name || "—")}</td>
+                <td>${escapeHtml(user.idCard || "—")}</td>
+                <td>${enrolled}</td>
+              </tr>`;
+            }).join("")
+          : `<tr><td colspan="4">No users on the device.</td></tr>`;
+      }
+
+      async function load() {
+        refreshButton.disabled = true;
+        summary.className = "";
+        summary.textContent = "Loading…";
+        try {
+          const res = await fetch("/api/device-users", { cache: "no-store" });
+          const data = await res.json();
+          if (!data.ok) {
+            const stale = loadedOnce ? " The table shows the last successful read." : "";
+            notice.hidden = false;
+            const message = data.error || "Device unreachable";
+            notice.textContent = `${message}${/[.!?]$/.test(message) ? "" : "."}${stale}`;
+            summary.className = "bad";
+            summary.textContent = "Could not read users from the device";
+            if (!loadedOnce) body.innerHTML = "";
+            return;
+          }
+          notice.hidden = true;
+          loadedOnce = true;
+          const users = data.users || [];
+          const withFace = users.filter((user) => (user.enrollments || []).some((item) => item.kind === "face")).length;
+          summary.textContent = `${users.length} users · ${withFace} with a face · ${data.deviceUrl}`;
+          renderUsers(users);
+          refreshed.textContent = `Last refreshed ${timeFormat.format(new Date())} MYT`;
+        } catch {
+          notice.hidden = false;
+          notice.textContent = "Could not reach the gateway.";
+          summary.className = "bad";
+          summary.textContent = "Could not read users from the device";
+        } finally {
+          refreshButton.disabled = false;
+        }
+      }
+
+      refreshButton.addEventListener("click", load);
+      load();
+    </script>
+  </body>
+</html>

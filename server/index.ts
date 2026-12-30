@@ -11,6 +11,7 @@ import {
 } from "./device-address.js";
 import {
   getDeviceUser,
+  listDeviceUsers,
   pingDevice,
   pointDeviceMqtt,
   pullStoredPunches,
@@ -176,6 +177,23 @@ app.get("/attendance", (_req, res) => {
 
 app.get("/api/punch-log", (_req, res) => {
   res.json({ ok: true, ...listPunchLog() });
+});
+
+app.get("/users", (_req, res) => {
+  res.sendFile(path.join(__dirname, "..", "public", "users.html"));
+});
+
+app.get("/api/device-users", async (_req, res) => {
+  try {
+    const users = await listDeviceUsers();
+    deviceOk = true;
+    deviceError = "";
+    res.json({ ok: true, deviceUrl: `http://${config.deviceIp}:${config.devicePort}`, users });
+  } catch (err) {
+    deviceOk = false;
+    deviceError = (err as Error).message;
+    res.status(502).json({ ok: false, error: deviceError });
+  }
 });
 
 app.get("/device", (_req, res) => {

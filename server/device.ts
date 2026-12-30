@@ -280,3 +280,72 @@ export function punchesFromMqtt(payload: Record<string, unknown>): DevicePunch[]
     })
     .filter((punch) => punch.success && punch.userId);
 }
+
+export type DeviceEnrollment = {
+  kind: "card" | "face" | "passcode" | "fingerprint" | "other";
+  keyId: string;
+  value: string;
+};
+
+export type EnrolledDeviceUser = {
+  userId: string;
+  name: string;
+  idCard: string;
+  enrollments: DeviceEnrollment[];
+};
+
+const KEY_KINDS: Record<string, DeviceEnrollment["kind"]> = {
+  "200": "card",
+  "201": "card",
+  "202": "card",
+  "300": "face",
+  "400": "passcode",
+  "500": "fingerprint",
+};
+
+function enrollmentFor(row: Record<string, unknown>): DeviceEnrollment {
+  const type = String(row.type ?? "");
+  const kind = KEY_KINDS[type] || "other";
+  const code = row.code == null ? "" : String(row.code);
+  // Face images and passcodes stay on the device; only identifiers are shown.
+  const value =
+    kind === "face" || kind === "passcode" ? "" : kind === "other" ? `type ${type}: ${code}` : code;
+  return { kind, keyId: row.keyId != null ? String(row.keyId) : "", value };
+}
+
+async function readAllPages(path: "/getUser" | "/getKey"): Promise<Record<string, unknown>[]> {
+  const rows: Record<string, unknown>[] = [];
+  const size = 100;
+  for (let page = 0; page < 200; page += 1) {
+    const envelope = await authedPost(path, { page, size });
+    const payload = envelope.data as { content?: Record<string, unknown>[]; totalPage?: number } | null;
+    const content = Array.isArray(payload?.content) ? payload!.content! : [];
+    rows.push(...content);
+    if (content.length < size || page + 1 >= Number(payload?.totalPage || 0)) break;
+  }
+  return rows;
+}
+
+/** Read-only list of every user on the device with their enrolled keys. */
+export async function listDeviceUsers(): Promise<EnrolledDeviceUser[]> {
+  const [persons, keys] = [await readAllPages("/getUser"), await readAllPages("/getKey")];
+  const byUser = new Map<string, DeviceEnrollment[]>();
+  for (const key of keys) {
+    const userId = key.userId != null ? String(key.userId).trim() : "";
+    if (!userId) continue;
+    byUser.set(userId, [...(byUser.get(userId) || []), enrollmentFor(key)]);
+  }
+  return persons
+    .map((row) => {
+      const userId = row.userId != null ? String(row.userId).trim() : "";
+      const name = row.name != null ? String(row.name).trim() : "";
+      return {
+        userId,
+        name: name || userId,
+        idCard: idCardFromExtra(row.extra),
+        enrollments: byUser.get(userId) || [],
+      };
+    })
+    .filter((user) => user.userId)
+    .sort((a, b) => a.name.localeCompare(b.name) || a.userId.localeCompare(b.userId));
+}
